@@ -114,6 +114,7 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
 
     // ── Frontend-only track: structured JSON contracts ─────────────────────
     const [planJson, setPlanJson] = useState(null);          // { prd, uiux, design_tokens, blueprint }
+    const sourceUploadRef = useRef(null);                    // CSV/Excel rows attached to the prompt
     const [appTrack, setAppTrack] = useState(null);          // "legacy" | "json_app" | "frontend_only"
     // ───────────────────────────────────────────────────────────────────────
     const [buildStatus, setBuildStatus] = useState(null);
@@ -207,28 +208,32 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
         });
     }, [appId]); // eslint-disable-line react-hooks/exhaustive-deps -- updateAppInDb stable enough
 
-    const saveAppRecordForRequirement = async (text, projectNameToUse) => {
+    const saveAppRecordForRequirement = async (text, projectNameToUse, upload) => {
         const existingId = appId || editId;
         const appName = (text || '').slice(0, 100) || projectNameToUse;
+        const source = upload || sourceUploadRef.current;
+        const planWithSource = (base) => (source ? { ...(base || {}), source_upload: source } : base);
         if (existingId) {
             await api.put(`/app-builder/apps/${existingId}`, {
                 app_name: appName,
                 prompt: text,
                 project_name: projectNameToUse,
+                ...(source ? { plan_json: planWithSource(planJson) } : {}),
             });
             setAppId(existingId);
             return existingId;
         }
+        const createPlan = planWithSource(
+            isFullstackKind(config.kind) && selectedDomain
+                ? { blueprint: { selected_domain: selectedDomain, domain: selectedDomain } }
+                : null,
+        );
         const createRes = await api.post('/app-builder/apps', {
             app_name: appName,
             prompt: text,
             project_name: projectNameToUse,
             builder_kind: config.kind,
-            ...(isFullstackKind(config.kind) && selectedDomain ? {
-                plan_json: {
-                    blueprint: { selected_domain: selectedDomain, domain: selectedDomain },
-                },
-            } : {}),
+            ...(createPlan ? { plan_json: createPlan } : {}),
         });
         const createData = createRes.data;
         if (createData.status === 'success' && createData.app?.id) {
@@ -239,7 +244,7 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
     };
 
     /** Chat: save requirement only — user runs PRD / UI/UX / Arch from Plan tab. */
-    const handleCaptureRequirement = async (text) => {
+    const handleCaptureRequirement = async (text, upload) => {
         if (isFullstackKind(config.kind) && !selectedDomain) {
             setMessages((prev) => [
                 ...prev,
@@ -256,12 +261,20 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
             || currentPhase === 'agents_complete'
             || pipelineStatus === 'CODEGEN_COMPLETE'
             || Object.keys(files).length > 0;
+        if (upload?.rows?.length) {
+            sourceUploadRef.current = upload;
+            setPlanJson((prev) => ({ ...(prev || {}), source_upload: upload }));
+        }
+
         if (hasExistingCode && projectName) {
             handleUpdateCode(text);
             return;
         }
 
-        const newMessage = { role: 'user', content: text };
+        const attachedNote = upload?.rows?.length
+            ? `\n\nAttached ${upload.filename} (${upload.rows.length} rows). These rows are the data for every table, chart, and download.`
+            : '';
+        const newMessage = { role: 'user', content: `${text}${attachedNote}` };
         const aiReply = isFullstackKind(config.kind)
             ? 'Requirement saved. On the Plan tab: (1) Generate PRD → (2) UI/UX → (3) Architecture. Then click Generate Code in the header for Coding / Integration / Validator agents.\n'
             : 'Requirement saved. Open the Plan tab and run each step: PRD → UI/UX → Design → Architecture.\n';
@@ -280,7 +293,7 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
         setAgents({});
 
         try {
-            let createdAppId = await saveAppRecordForRequirement(text, localProjectName);
+            let createdAppId = await saveAppRecordForRequirement(text, localProjectName, upload);
             if (createdAppId && !editId) {
                 navigate(config.editPath(createdAppId), { replace: true });
             }
@@ -605,7 +618,18 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
         };
     };
 
-    const handleChatMessage = (text) => {
+    const handleChatMessage = (text, upload) => {
+        if (upload?.rows?.length) {
+            sourceUploadRef.current = upload;
+            setPlanJson((prev) => ({ ...(prev || {}), source_upload: upload }));
+            if (projectName) {
+                api.post(`/app-builder/projects/${encodeURIComponent(projectName)}/source-rows`, {
+                    filename: upload.filename || 'upload.csv',
+                    columns: upload.columns,
+                    rows: upload.rows,
+                }).catch(() => {});
+            }
+        }
         const hasGeneratedCode = currentPhase === 'code_generated'
             || currentPhase === 'agents_complete'
             || pipelineStatus === 'CODEGEN_COMPLETE'
@@ -1490,16 +1514,22 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
                     builder_kind: config.kind,
                     // Frontend-only track: pass structured planning contracts
                     plan_json: (() => {
-                        if (!isFullstackKind(config.kind)) return planJson || undefined;
+                        const upload = sourceUploadRef.current;
+                        const withUpload = (base) => (
+                            upload?.rows?.length ? { ...(base || {}), source_upload: upload } : base
+                        );
+                        if (!isFullstackKind(config.kind)) {
+                            return withUpload(planJson || undefined);
+                        }
                         const base = planJson || {};
-                        return {
+                        return withUpload({
                             ...base,
                             blueprint: {
                                 ...((base.blueprint) || {}),
                                 selected_domain: selectedDomain,
                                 domain: selectedDomain,
                             },
-                        };
+                        });
                     })(),
                     domain: isFullstackKind(config.kind) ? selectedDomain : undefined,
                     resume_stage: undefined, // set by retry handler if needed

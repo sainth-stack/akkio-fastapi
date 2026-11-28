@@ -569,6 +569,36 @@
   flex-shrink: 0;
 }
 
+.chat-attachment {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: #eff6ff;
+  color: #1e3a8a;
+  font-size: 12px;
+}
+
+.chat-attachment button,
+.chat-upload-btn {
+  border: none;
+  background: transparent;
+  color: #64748b;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  padding: 4px;
+}
+
+.chat-upload-error {
+  margin-bottom: 6px;
+  color: #b91c1c;
+  font-size: 12px;
+}
+
 .chat-input-wrapper {
   display: flex;
   gap: 8px;

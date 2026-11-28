@@ -2,7 +2,9 @@ import React, { useState, useRef, useEffect } from 'react';
 import ModelSelector from './ModelSelector';
 import DomainSelector from './DomainSelector';
 import SamplePromptTemplates from './SamplePromptTemplates';
-import { IconBadge, IoSend, IoSparkles, FaPenToSquare } from './AppBuilderIcons';
+import { IconBadge, IoSend, IoSparkles, FaPenToSquare, IoCloudUploadOutline } from './AppBuilderIcons';
+import { apiFetch } from '../utils/api';
+import { parseDelimited, splitPromptAndTable } from './parseTable';
 
 const ChatInterface = ({
     onSendMessage,
@@ -22,8 +24,11 @@ const ChatInterface = ({
     welcomeMessage,
 }) => {
     const [input, setInput] = useState("");
+    const [attachment, setAttachment] = useState(null);
+    const [uploadError, setUploadError] = useState("");
     const textareaRef = useRef(null);
     const messagesEndRef = useRef(null);
+    const fileInputRef = useRef(null);
 
     const showThinking = chatState === 'waiting';
     const isStreaming = chatState === 'streaming';
@@ -46,12 +51,56 @@ const ChatInterface = ({
         ta.style.overflowY = ta.scrollHeight > 120 ? 'auto' : 'hidden';
     }, [input]);
 
+    const handleFile = async (event) => {
+        const file = event.target.files?.[0];
+        event.target.value = "";
+        if (!file) return;
+        const name = file.name.toLowerCase();
+        try {
+            if (name.endsWith(".csv") || name.endsWith(".txt") || name.endsWith(".tsv")) {
+                const table = parseDelimited(await file.text());
+                if (!table) {
+                    setUploadError("CSV needs a header row and at least one data row.");
+                    return;
+                }
+                setAttachment({ filename: file.name, ...table });
+            } else {
+                const body = new FormData();
+                body.append("file", file);
+                const res = await apiFetch("/api/app-builder/source-file", { method: "POST", body });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) {
+                    const detail = data.detail;
+                    throw new Error(typeof detail === "string" ? detail : "Could not read that Excel file.");
+                }
+                setAttachment(data);
+            }
+            setUploadError("");
+        } catch (err) {
+            setUploadError(err?.message || "Upload failed");
+        }
+    };
+
     const handleSubmit = (e) => {
         e.preventDefault();
-        if (!input.trim() || inputDisabled) return;
-        onSendMessage(input.trim());
+        let text = input.trim();
+        let upload = attachment;
+        if (!upload && text) {
+            const split = splitPromptAndTable(text);
+            if (split.table) {
+                text = split.prompt;
+                upload = { filename: "pasted-table.csv", ...split.table };
+            }
+        }
+        if (!text && upload) {
+            text = `Build the application from ${upload.filename}. Use these rows for every table, chart, and download.`;
+        }
+        if (!text || inputDisabled) return;
+        onSendMessage(text, upload);
         setInput("");
-        if (textareaRef.current) textareaRef.current.style.height = 'auto';
+        setAttachment(null);
+        setUploadError("");
+        if (textareaRef.current) textareaRef.current.style.height = "auto";
     };
 
     const handleKeyDown = (e) => {
@@ -134,18 +183,41 @@ const ChatInterface = ({
             </div>
 
             <div className="chat-input-area">
+                {attachment && (
+                    <div className="chat-attachment">
+                        <span>{attachment.filename} · {attachment.rows?.length || 0} rows</span>
+                        <button type="button" onClick={() => setAttachment(null)}>Remove</button>
+                    </div>
+                )}
+                {uploadError && <div className="chat-upload-error">{uploadError}</div>}
                 <form onSubmit={handleSubmit} className="chat-input-wrapper">
+                    <button
+                        type="button"
+                        className="chat-upload-btn"
+                        title="Upload CSV or Excel"
+                        disabled={inputDisabled}
+                        onClick={() => fileInputRef.current?.click()}
+                    >
+                        <IoCloudUploadOutline size={18} />
+                    </button>
+                    <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept=".csv,.tsv,.txt,.xlsx,.xls,text/csv"
+                        hidden
+                        onChange={handleFile}
+                    />
                     <textarea
                         ref={textareaRef}
                         className="chat-input"
-                        placeholder={isUpdateMode ? "Describe what you'd like to change or add..." : "Describe your app..."}
+                        placeholder={isUpdateMode ? "Describe the change, paste a table, or upload CSV / Excel" : "Describe your app, paste a table, or upload CSV / Excel"}
                         value={input}
                         onChange={(e) => setInput(e.target.value)}
                         onKeyDown={handleKeyDown}
                         rows={1}
                         disabled={inputDisabled}
                     />
-                    <button type="submit" className="send-button" disabled={inputDisabled || !input.trim()} title="Send (Enter)">
+                    <button type="submit" className="send-button" disabled={inputDisabled || (!input.trim() && !attachment)} title="Send (Enter)">
                         <IoSend size={16} />
                     </button>
                 </form>

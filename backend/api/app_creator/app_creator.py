@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, Query, Request, Depends
+from fastapi import APIRouter, File, HTTPException, Query, Request, Depends, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse, FileResponse
 from pydantic import BaseModel
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -39,6 +39,58 @@ _app_builder_db = get_app_builder_db()
 
 def _assert_project_access(project_name: str, current: CurrentUser) -> None:
     assert_project_access(project_name, current)
+
+
+class SourceRowsBody(BaseModel):
+    filename: str = "upload.csv"
+    columns: List[str]
+    rows: List[Dict[str, Any]]
+
+
+@router.post("/projects/{project_name}/source-rows")
+async def apply_prompt_source_rows(
+    project_name: str,
+    body: SourceRowsBody,
+    current: CurrentUser = Depends(resolve_user),
+):
+    """Write prompt-attached rows into the generated app so tables and download match."""
+    _assert_project_access(project_name, current)
+    from app_builder.services.data_import_service import load_data_json_from_project, save_data_json_to_project
+    from app_builder.services.prompt_source_upload import apply_uploaded_source
+    from app_builder.services.runtime_paths import resolve_project_root
+
+    root = resolve_project_root(project_name)
+    defn = load_data_json_from_project(root)
+    if not defn:
+        raise HTTPException(status_code=404, detail="App has no data.json yet.")
+    updated = apply_uploaded_source(
+        defn,
+        {"filename": body.filename, "columns": body.columns, "rows": body.rows},
+        requirement=str((defn.get("meta") or {}).get("requirement") or ""),
+    )
+    save_data_json_to_project(project_name, updated)
+    return {"message": "Uploaded rows are now the app data", "rows": len(body.rows)}
+
+
+@router.post("/source-file")
+async def parse_prompt_source_file(
+    file: UploadFile = File(...),
+    current: CurrentUser = Depends(resolve_user),
+):
+    """Read a CSV or Excel file attached to the builder prompt."""
+    del current
+    raw = await file.read()
+    if len(raw) > 5_000_000:
+        raise HTTPException(status_code=400, detail="File is larger than 5 MB.")
+    from app_builder.services.prompt_source_upload import parse_tabular_bytes
+
+    try:
+        return parse_tabular_bytes(file.filename or "upload.csv", raw)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.warning("[source-file] parse failed: %s", exc)
+        raise HTTPException(status_code=400, detail="Could not read that file. Use CSV or Excel.") from exc
 
 
 PROJECTS_DIR = get_projects_dir()

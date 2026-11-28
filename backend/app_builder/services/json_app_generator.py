@@ -316,6 +316,21 @@ async def run_json_app_codegen(
             resolve_coro=_resolve,
         )
 
+    upload = merged_plan.get("source_upload") if isinstance(merged_plan, dict) else None
+    if isinstance(upload, dict) and upload.get("rows"):
+        try:
+            from app_builder.services.prompt_source_upload import apply_uploaded_source
+
+            definition = AppDefinition.model_validate(
+                apply_uploaded_source(
+                    definition.model_dump(mode="json"),
+                    upload,
+                    requirement=requirement,
+                )
+            )
+        except Exception as exc:
+            logger.warning("[json_app] uploaded source was not applied: %s", exc)
+
     await emit({
         "event": "app_definition_json",
         "data": definition.to_json_dict(),

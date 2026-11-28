@@ -363,6 +363,53 @@ class TestPromptSchema(unittest.TestCase):
         self.assertIn("quantity_on_hand", keys)
         self.assertNotIn("mttr_hours", keys)
 
+    def test_uploaded_prompt_rows_are_the_table_and_the_download(self):
+        from app_builder.services.operational_metrics_compute import apply_source_data_pipeline
+        from app_builder.services.prompt_source_upload import apply_uploaded_source, parse_tabular_bytes
+        from app_builder.services.source_dataset_planner import build_template_sheets
+
+        parsed = parse_tabular_bytes(
+            "orders.csv",
+            b"Order,Amount,Region\nPO-1,100,West\nPO-2,250,East\n",
+        )
+        defn = {
+            "meta": {
+                "appName": "Sales",
+                "domain": "sales",
+                "generatedBy": "llm",
+                "description": "sales",
+            },
+            "navigation": [{"label": "Dashboard", "path": "/", "icon": "Dashboard", "pageId": "dashboard"}],
+            "pages": [{
+                "id": "dashboard",
+                "title": "Dashboard",
+                "blocks": [
+                    {
+                        "type": "dataTable",
+                        "title": "Orders",
+                        "dataKey": "table_orders",
+                        "columns": [{"field": "sku", "header": "SKU"}],
+                    },
+                ],
+            }],
+            "data": {"table_orders": [{"sku": "SHOULD-NOT-SURVIVE"}]},
+        }
+        out = apply_uploaded_source(defn, parsed, requirement="sales dashboard")
+        rows = out["data"]["source_uploaded_template"]
+        self.assertEqual([row["order"] for row in rows], ["PO-1", "PO-2"])
+        self.assertEqual(rows[0]["amount"], 100)
+        table = out["pages"][0]["blocks"][0]
+        self.assertEqual(table["dataKey"], "source_uploaded_template")
+        self.assertEqual(table["columns"][0]["header"], "Order")
+
+        piped = apply_source_data_pipeline(out, requirement="sales dashboard", seed_if_empty=True)
+        self.assertEqual(piped["data"]["source_uploaded_template"][0]["order"], "PO-1")
+        sheets = build_template_sheets(piped)
+        flat = json.dumps(sheets)
+        self.assertIn("PO-1", flat)
+        self.assertIn("West", flat)
+        self.assertNotIn("SHOULD-NOT-SURVIVE", flat)
+
 
 if __name__ == "__main__":
     unittest.main()

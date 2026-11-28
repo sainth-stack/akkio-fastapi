@@ -805,9 +805,11 @@ def recompute_derived_data(defn: Dict[str, Any]) -> Dict[str, Any]:
 
     out = _seed_source_rows_in_bag(defn)
     bag = dict(out.get("data") or out.get("mock") or {})
-    for key, val in list(bag.items()):
-        if isinstance(val, list) and val and isinstance(val[0], dict):
-            bag[key] = _normalize_operational_rows(val)
+    uploaded = str((out.get("meta") or {}).get("dataSource") or "") == "upload"
+    if not uploaded:
+        for key, val in list(bag.items()):
+            if isinstance(val, list) and val and isinstance(val[0], dict):
+                bag[key] = _normalize_operational_rows(val)
     out["data"] = bag
     _, rows = _primary_source_rows(out)
 
@@ -955,9 +957,11 @@ def _refresh_display_from_shared_rows(defn: Dict[str, Any]) -> Dict[str, Any]:
     """KPIs, charts, tables, and the download all read one row set from 2025–2026."""
     out = dict(defn)
     bag = dict(out.get("data") or {})
-    for key, val in list(bag.items()):
-        if isinstance(val, list) and val and isinstance(val[0], dict):
-            bag[key] = _normalize_operational_rows(val)
+    uploaded = str((out.get("meta") or {}).get("dataSource") or "") == "upload"
+    if not uploaded:
+        for key, val in list(bag.items()):
+            if isinstance(val, list) and val and isinstance(val[0], dict):
+                bag[key] = _normalize_operational_rows(val)
     out["data"] = bag
     rows = _shared_table_rows(out)
     if not rows:
@@ -1074,7 +1078,14 @@ def apply_source_data_pipeline(
         return attach_predict_config(normalize_definition_navigation(out))
     if llm_authored:
         seed_if_empty = False
-    out = ensure_source_datasets_on_definition(out, requirement=requirement, prd=prd)
+    # A file attached to the prompt already declares the columns. Inferring a
+    # domain schema here would drop those rows before charts and download run.
+    keep_upload = str((out.get("meta") or {}).get("dataSource") or "") == "upload" and any(
+        isinstance(ds, dict) and str(ds.get("dataKey") or "") == "source_uploaded_template"
+        for ds in ((out.get("meta") or {}).get("sourceDatasets") or [])
+    )
+    if not keep_upload:
+        out = ensure_source_datasets_on_definition(out, requirement=requirement, prd=prd)
     seed_salt = ensure_definition_seed_salt(out, project_id=project_id)
     bag = dict(out.get("data") or out.get("mock") or {})
     meta = dict(out.get("meta") or {})
