@@ -159,6 +159,13 @@ const ChatInterface = ({
                 {messages.map((msg, idx) => (
                     <div key={idx} className={`message ${msg.role}`}>
                         {msg.content}
+                        {msg.file?.filename && (
+                            <div className="message-file">
+                                <IoCloudUploadOutline size={14} />
+                                <span>{msg.file.filename}</span>
+                                {msg.file.rows ? <span>· {msg.file.rows} rows</span> : null}
+                            </div>
+                        )}
                         {isStreaming && msg.role === 'ai' && idx === messages.map(m => m.role).lastIndexOf('ai') && (
                             <span style={{ display: 'inline-block', width: 6, height: 14, marginLeft: 2, background: '#3b82f6', animation: 'pulse 1s infinite' }} />
                         )}

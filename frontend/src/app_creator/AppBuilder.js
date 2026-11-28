@@ -267,14 +267,17 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
         }
 
         if (hasExistingCode && projectName) {
-            handleUpdateCode(text);
+            handleUpdateCode(text, upload);
             return;
         }
 
-        const attachedNote = upload?.rows?.length
-            ? `\n\nAttached ${upload.filename} (${upload.rows.length} rows). These rows are the data for every table, chart, and download.`
-            : '';
-        const newMessage = { role: 'user', content: `${text}${attachedNote}` };
+        const newMessage = {
+            role: 'user',
+            content: text,
+            ...(upload?.rows?.length ? {
+                file: { filename: upload.filename || 'uploaded-file', rows: upload.rows.length },
+            } : {}),
+        };
         const aiReply = isFullstackKind(config.kind)
             ? 'Requirement saved. On the Plan tab: (1) Generate PRD → (2) UI/UX → (3) Architecture. Then click Generate Code in the header for Coding / Integration / Validator agents.\n'
             : 'Requirement saved. Open the Plan tab and run each step: PRD → UI/UX → Design → Architecture.\n';
@@ -396,10 +399,19 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
         }
     };
 
-    const handleUpdateCode = async (text) => {
+    const handleUpdateCode = async (text, upload) => {
         if (!projectName) return;
 
-        const newMessage = { role: 'user', content: text };
+        const newMessage = {
+            role: 'user',
+            content: text,
+            ...(upload?.filename ? {
+                file: {
+                    filename: upload.filename,
+                    rows: Array.isArray(upload.rows) ? upload.rows.length : 0,
+                },
+            } : {}),
+        };
         setMessages(prev => [...prev, newMessage, { role: 'ai', content: "Updating code based on your request...\n" }]);
         setChatState('waiting');
         setIsUpdateCodeInProgress(true);
@@ -637,7 +649,7 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
             || (fileTree && fileTree.length > 0);
 
         if (projectName && hasGeneratedCode) {
-            handleUpdateCode(text);
+            handleUpdateCode(text, upload);
         } else {
             handleCaptureRequirement(text);
         }
@@ -1141,7 +1153,12 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
 
                     // Build initial messages summarizing loaded sections
                     const parts = [];
+                    const savedUpload = app.plan_json?.source_upload;
                     if (app.prompt) parts.push(`**Prompt:** ${app.prompt.slice(0, 150)}${app.prompt.length > 150 ? '...' : ''}`);
+                    if (savedUpload?.filename) {
+                        const rowCount = Array.isArray(savedUpload.rows) ? savedUpload.rows.length : 0;
+                        parts.push(`**File:** ${savedUpload.filename}${rowCount ? ` (${rowCount} rows)` : ''}`);
+                    }
                     if (app.prd) parts.push('**PRD** loaded.');
                     if (app.generated_uiux) parts.push('**UI/UX Design** loaded.');
                     if (app.architecture) parts.push('**Architecture** loaded.');
@@ -1181,10 +1198,23 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
 
                     const summary = parts.length ? parts.join('\n') : 'App loaded. Continue from the Plan tab.';
 
+                    const savedFile = app.plan_json?.source_upload;
                     setMessages([
-                        { role: 'user', content: app.prompt || '' },
+                        {
+                            role: 'user',
+                            content: app.prompt || '',
+                            ...(savedFile?.filename ? {
+                                file: {
+                                    filename: savedFile.filename,
+                                    rows: Array.isArray(savedFile.rows) ? savedFile.rows.length : 0,
+                                },
+                            } : {}),
+                        },
                         { role: 'ai', content: summary }
                     ]);
+                    if (savedFile?.rows?.length) {
+                        sourceUploadRef.current = savedFile;
+                    }
 
                     setCurrentPhase(deriveCurrentPhase(app));
                     if (app.pipeline_status === 'CODEGEN_COMPLETE' || app.generated_code_json) {

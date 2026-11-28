@@ -561,6 +561,18 @@
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
 }
 
+.message-file {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.18);
+  font-size: 12px;
+  font-weight: 600;
+}
+
 /* ─── Chat Input — always pinned at bottom ────────────────────────────── */
 .chat-input-area {
   padding: 12px 14px;
