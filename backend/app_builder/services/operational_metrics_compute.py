@@ -309,7 +309,10 @@ _TARGET_SYNTHETIC = "__target_line__"
 
 _MAX_KPI_ITEMS = 6
 _KPI_LABEL_SKIP = re.compile(
-    r"(work_order_id|open,\s*in progress|downtime duration|number of work orders)",
+    r"(work_order_id|open,\s*in progress|downtime duration|number of work orders"
+    r"|total[_ ]outputs?|tokens?[_ ]used|model[_ ]cost|cost[_ ]usd"
+    r"|\bllm[_ ]calls?\b|prompt[_ ]count|input[_ ]tokens?|output[_ ]tokens?"
+    r"|total[_ ]tokens?|est\.?\s*cost)",
     re.I,
 )
 

@@ -80,7 +80,10 @@ def _prune_junk_nav_pages(defn: Dict[str, Any]) -> Dict[str, Any]:
             continue
         if _is_rag_menu_item(str(p.get("id") or ""), str(p.get("title") or "")):
             continue
+        # Canonicalize BEFORE the plausibility check so "LLM Observability" → id=observability
         pages_in.append(_canonicalize_special_page(p))
+
+    # keep_ids are always retained regardless of plausibility checks
     keep_ids = {"predict", "observability", "create_ticket", "similar_tickets"}
     pages = [
         p
@@ -100,6 +103,8 @@ def _prune_junk_nav_pages(defn: Dict[str, Any]) -> Dict[str, Any]:
             continue
         if _is_rag_menu_item(str(n.get("pageId") or ""), str(n.get("label") or "")):
             continue
+        # Canonicalize nav item BEFORE the keep/plausibility test so "LLM Observability"
+        # nav items are mapped to pageId=observability and kept.
         item = _canonicalize_special_page({"id": n.get("pageId"), "title": n.get("label") or ""})
         page_id = str(item.get("id") or "")
         if page_id in keep_ids or (

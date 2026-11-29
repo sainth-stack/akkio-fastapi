@@ -145,6 +145,35 @@ def _cell(field: str, header: str, i: int, rng: random.Random) -> Any:
         return int(rng.uniform(1, 12))
     if "unit_price" in f or "order_total" in f or "price" in f:
         return round(rng.uniform(15, 450), 2)
+    # Operations / logistics specific fields
+    if "event_id" in f:
+        year = 2025 + (i % 24) // 12
+        return f"EVT-{year}-{i + 1:04d}"
+    if "shipment_id" in f:
+        year = 2025 + (i % 24) // 12
+        return f"SHP-{year}-{i + 1:04d}"
+    if "department" in f:
+        return rng.choice(("Assembly", "Packaging", "Finishing", "Quality", "Logistics", "Dispatch"))
+    if "process" in f:
+        return rng.choice(("Stamping", "Welding", "Painting", "Inspection", "Packing", "Loading"))
+    if "output_units" in f:
+        return int(rng.uniform(140, 820))
+    if "cycle_time" in f:
+        return round(rng.uniform(1.2, 12.5), 1)
+    if "efficiency" in f:
+        return round(rng.uniform(78, 97), 1)
+    if "carrier" in f:
+        return rng.choice(("FedEx", "DHL", "UPS", "BlueDart", "XPO Logistics"))
+    if "origin" in f:
+        return rng.choice(("Chennai", "Pune", "Coimbatore", "Ahmedabad", "Hyderabad"))
+    if "destination" in f:
+        return rng.choice(("Mumbai", "Delhi", "Bangalore", "Kolkata", "Surat"))
+    if "weight" in f:
+        return round(rng.uniform(20, 1500), 1)
+    if "transit_days" in f:
+        return rng.randint(1, 10)
+    if "cost" in f and "usd" in f:
+        return round(rng.uniform(80, 4500), 2)
     if "occurred" in f or "inspected_at" in f or "ordered_at" in f or "date" in f or f.endswith("_at"):
         # Spread rows across Jan 2025–Dec 2026. Never June-only and never year 2000.
         month_index = i % 24

@@ -61,6 +61,7 @@ Rules:
 - Read ONLY the PRD section for THIS page. Layout must differ per page like a real SaaS product.
 - Layout is driven ONLY by this page's PRD subsections (**Purpose**, **KPIs**, **Charts**, **Filters**, **Actions**, **Table columns**) — page names can be anything the user asked for.
 - kpiRow ONLY on the Dashboard page (route id/title dashboard or home). NEVER on Analytics, Reports, Sessions, or any other page — even if PRD lists KPIs there.
+- NEVER emit KPI items whose label or valueKey contains "outputs", "tokens", "model_cost", "cost_usd", "prompt_count", "llm_calls", "input_tokens", "output_tokens", or "total_tokens" — those belong exclusively to the separate Observability page, never on the dashboard KPI row.
 - Include charts for bullets under **Charts:** or **Include:** on that page (use distinct titles and series names from the bullet text).
 - On Dashboard: include KPI row when **KPIs:** exist; include line/bar charts only when the page section lists chart bullets (do not add charts if none are listed).
 - Include dataTable ONLY when **Table columns:** explicitly lists columns in the PRD section above. Column field names and headers MUST be taken verbatim from those bullets.
@@ -79,6 +80,7 @@ Generate realistic operational sample data for ONE page. Every name, metric, and
 Rules:
 - Keys MUST include every dataKey referenced in the blocks (KPI bundles, chart arrays, table arrays, filter option lists).
 - KPI bundles: objects whose values match the KPI labels in the prompt (currency, %, days, counts). Do not invent MTBF, MTTR, OEE, or work orders unless the prompt asks for maintenance.
+- NEVER emit KPI values for observability/LLM metrics (total_outputs, tokens_used, model_cost, cost_usd, prompt_count, llm_calls). Those are populated at runtime by the Observability page — do not put them in data or kpi bundles.
 - Also output kpis_<pageId>_meta with <valueKey>_trend_pct (number -5..8) and <valueKey>_target for each KPI.
 - Tables: arrays of 12–24 objects. Keys MUST match column field names exactly (never col1, col2, or field_0).
 - Row text must look like a real business in the prompt: vendor names, SKUs, warehouses, purchase orders, inspection lots, or suppliers — whichever the prompt is about.

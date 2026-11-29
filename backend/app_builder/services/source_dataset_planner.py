@@ -116,6 +116,35 @@ def _retail_order_columns() -> List[Dict[str, str]]:
     ]
 
 
+def _operations_event_columns() -> List[Dict[str, str]]:
+    """Generic manufacturing / logistics operations columns (not maintenance-specific)."""
+    return [
+        {"field": "event_id", "header": "Event ID", "type": "string"},
+        {"field": "department", "header": "Department", "type": "string"},
+        {"field": "process", "header": "Process", "type": "string"},
+        {"field": "output_units", "header": "Output units", "type": "number"},
+        {"field": "cycle_time_min", "header": "Cycle time (min)", "type": "number"},
+        {"field": "efficiency_pct", "header": "Efficiency (%)", "type": "number"},
+        {"field": "status", "header": "Status", "type": "string"},
+        {"field": "occurred_at", "header": "Date", "type": "datetime"},
+    ]
+
+
+def _logistics_columns() -> List[Dict[str, str]]:
+    return [
+        {"field": "shipment_id", "header": "Shipment ID", "type": "string"},
+        {"field": "carrier", "header": "Carrier", "type": "string"},
+        {"field": "origin", "header": "Origin", "type": "string"},
+        {"field": "destination", "header": "Destination", "type": "string"},
+        {"field": "quantity", "header": "Quantity", "type": "number"},
+        {"field": "weight_kg", "header": "Weight (kg)", "type": "number"},
+        {"field": "transit_days", "header": "Transit days", "type": "number"},
+        {"field": "cost_usd", "header": "Cost (USD)", "type": "number"},
+        {"field": "status", "header": "Status", "type": "string"},
+        {"field": "shipped_at", "header": "Shipped at", "type": "datetime"},
+    ]
+
+
 def _column_fields(cols: List[Dict[str, Any]]) -> set:
     return {str(c.get("field") or "") for c in cols if isinstance(c, dict)}
 
@@ -138,6 +167,15 @@ def _domain_flags(ctx: str) -> Tuple[bool, bool, bool, bool]:
     )
     is_retail = bool(re.search(r"retail|ecommerce|shop|store|cart|order line", ctx))
     return is_procurement, is_quality, is_maint, is_retail
+
+
+def _is_operations_or_logistics(ctx: str) -> bool:
+    """True when the prompt is about generic operations / logistics (not quality/maint/procurement)."""
+    return bool(re.search(
+        r"\boperations?\b|\blogistics?\b|\bsupply chain\b|\bwarehouse.{0,20}op|\bmanufacturing.{0,20}op"
+        r"|\bfleet\b|\bshipment\b|\bcarrier\b|\btransit\b|\bdispatch\b",
+        ctx,
+    ))
 
 
 def _columns_match_procurement(table_cols: List[Dict[str, str]]) -> bool:
@@ -219,18 +257,21 @@ def infer_source_datasets(
         is_inventory = bool(re.search(r"inventory|stock|sku|warehouse|reorder", ctx))
         is_vendor = bool(re.search(r"vendor|supplier", ctx))
         is_supply_chain = bool(re.search(r"supply.chain|purchase.order|\bpo\b|procurement|sourcing", ctx))
+        is_ops_logistics = _is_operations_or_logistics(ctx)
         if llm_authored:
             # Decide by context keywords, ignoring whatever columns the LLM happened to write
             if is_supply_chain or is_vendor:
                 sid = "purchase_orders"
             elif is_inventory:
                 sid = "inventory_items"
-            elif is_quality:
+            elif is_quality and not is_ops_logistics:
                 sid = "quality_inspections"
             elif is_retail:
                 sid = "sales_orders"
-            elif is_maint:
+            elif is_maint and not is_ops_logistics:
                 sid = "maintenance_events"
+            elif is_ops_logistics:
+                sid = "operational_events"
             else:
                 sid = "operational_records"
         else:
@@ -329,6 +370,21 @@ def infer_source_datasets(
                 "title": "Sales order lines",
                 "description": "One row per order line. Revenue and order KPIs are calculated from this sheet.",
                 "columns": _retail_order_columns(),
+            }
+        ]
+
+    # Operations / logistics — must come before the generic maintenance fallback so a
+    # "manufacturing operations department" prompt does not land on maintenance columns.
+    if _is_operations_or_logistics(ctx) and not re.search(r"maintenance|mtbf|mttr|work order|downtime", ctx):
+        is_logistics = bool(re.search(r"\blogistics?\b|\bshipment\b|\bcarrier\b|\btransit\b|\bdispatch\b|\bfleet\b", ctx))
+        cols = _logistics_columns() if is_logistics else _operations_event_columns()
+        return [
+            {
+                "id": "operational_events",
+                "dataKey": f"{SOURCE_PREFIX}operational_events",
+                "title": "Logistics records" if is_logistics else "Operations records",
+                "description": "One row per event or shipment. KPIs, charts, and tables are computed from these rows.",
+                "columns": cols,
             }
         ]
 

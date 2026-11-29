@@ -13,6 +13,15 @@ _NON_PREDICT_FIELD = re.compile(
     re.I,
 )
 
+# Observability / LLM-usage fields must never appear in the Predict form —
+# they are logging counters, not operational inputs to forecast.
+_OBSERVABILITY_KPI_FIELD = re.compile(
+    r"(total[_\s]outputs?|tokens?[_\s]used|model[_\s]cost|cost[_\s]usd"
+    r"|input[_\s]tokens?|output[_\s]tokens?|total[_\s]tokens?|llm[_\s]calls?"
+    r"|prompt[_\s]count|est[._\s]cost)",
+    re.I,
+)
+
 
 def _slug(s: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", (s or "").lower()).strip("_")
@@ -141,6 +150,8 @@ def _append_field(
         return
     if _MAINTENANCE_FIELD.search(f"{key} {label}") and not allow_maintenance:
         return
+    if _OBSERVABILITY_KPI_FIELD.search(f"{key} {label}"):
+        return  # never put LLM usage counters in the Predict form
     seen.add(key)
     fields.append({"key": key, "label": label or key.replace("_", " ").title(), "unit": unit})
 

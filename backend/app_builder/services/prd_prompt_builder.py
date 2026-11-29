@@ -55,6 +55,14 @@ def _asks_maintenance(requirement: str) -> bool:
     return bool(re.search(r"maintenance|\bmtbf\b|\bmttr\b|work order|downtime|\boee\b", requirement or "", re.I))
 
 
+def _asks_observability(requirement: str) -> bool:
+    return bool(re.search(
+        r"observability|token|model cost|\bllm\b|track prompt|track output|usage monitor",
+        requirement or "",
+        re.I,
+    ))
+
+
 def _page_layout_hint(page: str, requirement: str = "") -> str:
     low = (page or "").lower()
     if re.search(r"\b(dashboard|home|overview)\b", low):
@@ -136,7 +144,17 @@ def build_prd_prompts(
     pages = infer_pages_from_requirement(requirement)
 
     maintenance = _asks_maintenance(requirement)
+    observability = _asks_observability(requirement)
     kpi_defs = ""
+    if observability:
+        kpi_defs += """
+## Observability scope note
+LLM Observability (prompts, tokens, model cost, outputs) is a **dedicated monitoring page** already
+provided by the platform. It must NOT appear as dashboard KPIs, chart series, or table columns.
+Dashboard KPIs must come from the **operational domain** of the app (e.g. output units, cycle time,
+efficiency, throughput) — never from LLM usage counters (total outputs, tokens used, model cost).
+The Observability page is listed in the navigation separately and populated at runtime.
+"""
     if maintenance:
         kpi_defs = """
 ## KPI Definitions
@@ -179,6 +197,11 @@ Required Markdown outline:
 
 Keep **Process flows / use cases** to at most 3 short bullets under Goals OR omit them.
 Chart bullets must start with Line chart / Bar chart / Donut chart.
+"""
+        if observability:
+            system_prompt += """
+IMPORTANT — Observability separation:
+LLM Observability (prompts sent, outputs received, tokens, model cost) is a SEPARATE platform page — do NOT list those as dashboard KPIs or chart metrics. Dashboard KPIs must be operational (output units, throughput, efficiency, cycle time, etc.). The Observability nav page is added automatically.
 """
         if fullstack_addendum:
             system_prompt += "\n" + fullstack_addendum
