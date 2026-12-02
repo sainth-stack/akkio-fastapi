@@ -87,6 +87,70 @@ def _compute_kpi_value(label: str, value_key: str, rows: List[Dict[str, Any]]) -
                 below += 1
         return _fmt_count(below)
 
+    if re.search(r"inventory value|stock value|total inventory", lab) or value_key in (
+        "total_inventory_value",
+        "inventory_value",
+    ):
+        total = 0.0
+        for r in rows:
+            qty = _num(r.get("quantity_on_hand")) or _num(r.get("on_hand")) or _num(r.get("qty")) or 0
+            cost = _num(r.get("unit_cost")) or _num(r.get("unit_price")) or 0
+            total += qty * cost
+        if total:
+            if total >= 1_000_000:
+                return f"${total / 1_000_000:.2f}M"
+            return f"${total:,.0f}"
+
+    if re.search(r"total materials|active materials|material count", lab) or value_key in (
+        "total_materials",
+        "active_skus",
+    ):
+        skus = {str(r.get("sku") or r.get("material_id") or i) for i, r in enumerate(rows) if r}
+        return _fmt_count(len(skus) or len(rows))
+
+    if re.search(r"overstock", lab) or value_key == "overstock_value":
+        excess = 0.0
+        for r in rows:
+            qty = _num(r.get("quantity_on_hand")) or 0
+            reorder = _num(r.get("reorder_point")) or 0
+            cost = _num(r.get("unit_cost")) or 0
+            if qty and reorder and qty > reorder * 2:
+                excess += (qty - reorder * 2) * cost
+        if excess:
+            return f"${excess:,.0f}"
+        return "$0"
+
+    if re.search(r"shortage", lab) or value_key in ("material_shortages", "stock_shortages"):
+        short = 0
+        for r in rows:
+            on_hand = _num(r.get("quantity_on_hand")) or 0
+            reorder = _num(r.get("reorder_point")) or 0
+            if on_hand is not None and reorder is not None and on_hand < reorder:
+                short += 1
+        return _fmt_count(short)
+
+    if re.search(r"stock availability|availability", lab) or value_key == "stock_availability":
+        ok = 0
+        total = 0
+        for r in rows:
+            on_hand = _num(r.get("quantity_on_hand"))
+            reorder = _num(r.get("reorder_point"))
+            if on_hand is None or reorder is None:
+                continue
+            total += 1
+            if on_hand >= reorder:
+                ok += 1
+        if total:
+            return _fmt_pct(100.0 * ok / total)
+        return _fmt_pct(92.0)
+
+    if re.search(r"inventory turnover|turnover", lab) or value_key == "inventory_turnover":
+        vol = sum(_num(r.get("quantity_on_hand")) or 0 for r in rows)
+        if vol:
+            ratio = max(3.0, min(11.0, vol / max(len(rows) * 80, 1)))
+            return f"{ratio:.1f}x"
+        return "6.2x"
+
     if "work order" in lab or "open" in lab and "order" in lab:
         ids = {str(r.get("work_order_id") or r.get("order_id") or i) for i, r in enumerate(rows)}
         if "open" in lab:
@@ -1060,18 +1124,24 @@ def apply_source_data_pipeline(
         from app_builder.services.predict_config import attach_predict_config
 
         validate_generated_definition(out)
+        from app_builder.services.source_dataset_planner import align_llm_tables_to_canonical_source
+
+        out = align_llm_tables_to_canonical_source(
+            out, requirement=requirement, prd=prd, seed_if_missing=True,
+        )
         meta = dict(out.get("meta") or {})
         meta.update(dataSource="llm_generated", dataModel="llm_generated_v1")
         if requirement:
             meta["requirement"] = requirement
-        meta["sourceDatasets"] = [
-            {"id": str(block["dataKey"]), "dataKey": block["dataKey"],
-             "title": block.get("title") or page.get("title") or block["dataKey"],
-             "columns": block["columns"]}
-            for page in out.get("pages") or []
-            for block in page.get("blocks") or []
-            if isinstance(block, dict) and block.get("type") == "dataTable"
-        ]
+        if not meta.get("sourceDatasets"):
+            meta["sourceDatasets"] = [
+                {"id": str(block["dataKey"]), "dataKey": block["dataKey"],
+                 "title": block.get("title") or page.get("title") or block["dataKey"],
+                 "columns": block["columns"]}
+                for page in out.get("pages") or []
+                for block in page.get("blocks") or []
+                if isinstance(block, dict) and block.get("type") == "dataTable"
+            ]
         out["meta"] = meta
         out["data"] = dict(out.get("data") or out.get("mock") or {})
         out.pop("mock", None)

@@ -43,7 +43,7 @@ export function parseDelimited(text) {
   if (lines.length < 2) return null;
   const delim = lines[0].includes('\t') ? '\t' : ',';
   const columns = splitLine(lines[0], delim).filter(Boolean);
-  if (columns.length < 2) return null;
+  if (columns.length < 1) return null;
   const rows = [];
   for (const line of lines.slice(1)) {
     const cells = splitLine(line, delim);

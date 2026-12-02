@@ -807,18 +807,33 @@ def finalize_app_definition(
         variation_seed=theme_variation_seed,
     )
     if "llm" in str(defn.meta.generatedBy or "").lower():
-        from app_builder.services.block_normalizer import repair_broken_data_table_blocks
+        from app_builder.services.block_normalizer import (
+            apply_prompt_table_schema,
+            repair_broken_data_table_blocks,
+        )
         from app_builder.services.generated_data_validation import validate_generated_definition
         from app_builder.services.operational_metrics_compute import apply_source_data_pipeline
         from app_builder.services.app_theme_generator import apply_theme_to_chart_blocks
+        from app_builder.services.dashboard_layout import apply_dashboard_analytics_product_rules
+        from app_builder.services.intelligence_pages import ensure_intelligence_features
+        from app_builder.services.llm_observability_pages import ensure_observability_features
+        from app_builder.services.page_layout_intent import (
+            enforce_kpis_on_dashboard_only,
+            enforce_page_role_blocks,
+            strip_export_download_ui,
+        )
 
         defn = repair_broken_data_table_blocks(defn, prd=prd, llm_authored=True)
         defn = normalize_app_definition_blocks(defn, prd=prd)
-        validate_generated_definition(defn)
+        defn = apply_dashboard_analytics_product_rules(defn, prd=prd, requirement=requirement)
+        defn = apply_prompt_table_schema(defn, requirement=requirement, prd=prd)
+        defn = enforce_page_role_blocks(defn, prd=prd)
+        defn = enforce_kpis_on_dashboard_only(defn, prd=prd, requirement=requirement)
+        defn = strip_export_download_ui(defn)
         if re.search(r"\b(predict|forecast|rag|chat|assistant)\b", f"{requirement} {prd}", re.I):
-            from app_builder.services.intelligence_pages import ensure_intelligence_features
-
             defn = ensure_intelligence_features(defn, prd=prd, requirement=requirement)
+        defn = ensure_observability_features(defn, prd=prd, requirement=requirement)
+        validate_generated_definition(defn)
         defn = apply_theme_to_chart_blocks(defn, replace_generic_colors=True)
         piped = apply_source_data_pipeline(
             defn.model_dump(mode="json"), requirement=requirement, prd=prd, seed_if_empty=False,

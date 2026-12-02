@@ -1,0 +1,11 @@
+SKU,Product,Warehouse,Quantity on hand,Reorder point,Unit cost,Status
+MAT-1001,Steel plate A,WH-A,420,120,18.50,In stock
+MAT-1002,Polymer resin B,WH-A,85,100,42.00,Low stock
+MAT-1003,Copper wire 2mm,WH-B,1200,300,6.25,In stock
+MAT-1004,Adhesive sealant,WH-B,45,80,22.75,Low stock
+MAT-1005,Bracket assembly,WH-C,310,90,35.00,In stock
+MAT-1006,Packing foam,WH-C,980,200,4.10,In stock
+MAT-1007,Lubricant oil 20L,WH-A,28,40,55.00,Low stock
+MAT-1008,Label rolls,WH-B,150,60,12.00,In stock
+MAT-1009,Fastener kit M8,WH-C,640,150,9.80,In stock
+MAT-1010,Filter cartridge,WH-A,72,100,28.50,Low stock

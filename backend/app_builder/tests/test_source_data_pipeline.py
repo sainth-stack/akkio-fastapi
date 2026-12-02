@@ -410,6 +410,41 @@ class TestPromptSchema(unittest.TestCase):
         self.assertIn("West", flat)
         self.assertNotIn("SHOULD-NOT-SURVIVE", flat)
 
+    def test_material_management_prompt_uses_inventory_not_inspection(self):
+        from app_builder.services.source_dataset_planner import align_llm_tables_to_canonical_source, infer_source_datasets
+
+        req = "build a manufacturing Material management (Dashboard, Analytics, Reports) with RAG and Predict"
+        defn = {
+            "meta": {"appName": "Materials", "domain": "manufacturing", "generatedBy": "llm"},
+            "navigation": [{"label": "Dashboard", "path": "/", "icon": "Dashboard", "pageId": "dashboard"}],
+            "pages": [{
+                "id": "dashboard",
+                "title": "Dashboard",
+                "blocks": [{
+                    "type": "dataTable",
+                    "dataKey": "table_dashboard",
+                    "columns": [
+                        {"field": "inspection_id", "header": "Inspection ID"},
+                        {"field": "units_inspected", "header": "Units inspected"},
+                    ],
+                }],
+            }],
+            "data": {
+                "source_quality_inspections": [{"inspection_id": "X-1", "units_inspected": 100}],
+            },
+        }
+        ds = infer_source_datasets(defn, requirement=req)
+        self.assertEqual(ds[0]["id"], "inventory_items")
+        fields = {c["field"] for c in ds[0]["columns"]}
+        self.assertIn("sku", fields)
+        self.assertNotIn("inspection_id", fields)
+
+        aligned = align_llm_tables_to_canonical_source(defn, requirement=req)
+        row = aligned["data"]["source_inventory_items"][0]
+        self.assertIn("sku", row)
+        dash_table = aligned["pages"][0]["blocks"][0]
+        self.assertEqual(dash_table["dataKey"], "source_inventory_items")
+
 
 if __name__ == "__main__":
     unittest.main()

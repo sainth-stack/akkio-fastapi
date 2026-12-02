@@ -55,6 +55,17 @@ def _asks_maintenance(requirement: str) -> bool:
     return bool(re.search(r"maintenance|\bmtbf\b|\bmttr\b|work order|downtime|\boee\b", requirement or "", re.I))
 
 
+def _asks_material_inventory(requirement: str) -> bool:
+    return bool(
+        re.search(
+            r"\bmaterials?\b|material management|inventory management|inventory\b|"
+            r"warehouse|\bsku\b|reorder|safety stock|stock-?out",
+            requirement or "",
+            re.I,
+        )
+    )
+
+
 def _asks_observability(requirement: str) -> bool:
     return bool(re.search(
         r"observability|token|model cost|\bllm\b|track prompt|track output|usage monitor",
@@ -145,7 +156,24 @@ def build_prd_prompts(
 
     maintenance = _asks_maintenance(requirement)
     observability = _asks_observability(requirement)
+    material = _asks_material_inventory(requirement)
     kpi_defs = ""
+    if material and not maintenance:
+        kpi_defs += """
+## Material / inventory KPIs (Dashboard only)
+Use these KPI names on the Dashboard **KPIs:** subsection — not on Analytics or Reports:
+- Total Inventory Value (sum of on-hand qty × unit cost)
+- Total Materials (count of active SKUs)
+- Stock Availability (available vs required stock)
+- Low Stock Items (below reorder point)
+- Overstock Value (excess inventory value)
+- Inventory Turnover (stock movement efficiency)
+- Open Purchase Orders (pending procurement)
+- Material Shortages (materials impacting production)
+
+**Table columns** on Dashboard: sku, product_name, warehouse, quantity_on_hand, reorder_point, unit_cost, status.
+Do NOT use inspection_id, production_line, units_inspected for material/inventory prompts.
+"""
     if observability:
         kpi_defs += """
 ## Observability scope note

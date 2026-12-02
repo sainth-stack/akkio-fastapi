@@ -36,23 +36,33 @@ def _is_placeholder_header(header: str) -> bool:
 
 def _infer_table_columns(block: Dict[str, Any], page_id: str, title: str, *, prd: str = "") -> List[Dict[str, Any]]:
     from app_builder.services.prd_driven_layout import _maintenance_analytics_columns
-    from app_builder.services.source_dataset_planner import (
-        _inventory_columns,
-        _pick_columns_for_context,
-        _procurement_columns,
-    )
 
     blob = f"{prd} {page_id} {title} {block.get('title') or ''}".lower()
+    from app_builder.services.source_dataset_planner import (
+        _inventory_columns,
+        _is_material_inventory_ctx,
+        _is_vendor_procurement_ctx,
+        _pick_columns_for_context,
+        _procurement_columns,
+        _prompt_explicit_quality,
+    )
+
     picked = _pick_columns_for_context([{"field": "id", "header": "ID"}], blob)
     if picked and picked[0].get("field") != "id":
         return [{k: v for k, v in c.items() if k != "type"} for c in picked]
 
-    is_vendor = bool(re.search(r"vendor|supplier|inspection lot|defect rate|yield", blob))
-    is_inventory = bool(re.search(r"inventory|stock|sku|warehouse|reorder", blob))
+    is_inventory = _is_material_inventory_ctx(blob) or bool(re.search(r"inventory|stock|sku|warehouse|reorder", blob))
     is_maint = bool(
         re.search(r"maintenance|\bmtbf\b|\bmttr\b|work order|downtime|\boee\b|equipment", blob)
     )
-    if is_vendor and not is_maint:
+    if _is_vendor_procurement_ctx(blob) and not is_maint:
+        return [{k: v for k, v in c.items() if k != "type"} for c in _procurement_columns()]
+    if is_inventory and not is_maint:
+        return _inventory_columns()
+    is_vendor_quality = bool(
+        re.search(r"vendor|supplier", blob) and _prompt_explicit_quality(blob)
+    )
+    if is_vendor_quality and not is_maint:
         return [
             {"field": "vendor", "header": "Vendor"},
             {"field": "inspection_lot", "header": "Inspection lot"},
@@ -60,8 +70,6 @@ def _infer_table_columns(block: Dict[str, Any], page_id: str, title: str, *, prd
             {"field": "yield_pct", "header": "Yield (%)"},
             {"field": "status", "header": "Status"},
         ]
-    if is_inventory and not is_maint:
-        return _inventory_columns()
     if re.search(r"procurement|purchase order|sourcing|requisition", blob) and not is_maint:
         return _procurement_columns()
     if is_maint or (

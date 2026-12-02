@@ -17,6 +17,43 @@ def _is_procurement(ctx: str) -> bool:
     return bool(_PROCUREMENT_RE.search(ctx or ""))
 
 
+def _is_material_inventory_ctx(ctx: str) -> bool:
+    return bool(
+        re.search(
+            r"\bmaterials?\b|material management|inventory management|inventory\b|"
+            r"\bstock\b|\bsku\b|warehouse|reorder|safety stock|stock-?out",
+            ctx or "",
+            re.I,
+        )
+    )
+
+
+def _prompt_explicit_quality(ctx: str) -> bool:
+    return bool(re.search(r"quality|defect|scrap|\byield\b|fpy|inspection|first pass", ctx or "", re.I))
+
+
+def _is_vendor_procurement_ctx(ctx: str) -> bool:
+    if not re.search(r"\bvendor\b|\bsupplier\b", ctx or "", re.I):
+        return False
+    return not _prompt_explicit_quality(ctx)
+
+
+def _columns_for_dataset_id(sid: str) -> List[Dict[str, str]]:
+    if sid == "purchase_orders":
+        return _procurement_columns()
+    if sid == "inventory_items":
+        return _inventory_columns()
+    if sid == "quality_inspections":
+        return _quality_event_columns()
+    if sid == "maintenance_events":
+        return _maintenance_event_columns()
+    if sid == "operational_events":
+        return _operations_event_columns()
+    if sid == "sales_orders":
+        return _retail_order_columns()
+    return []
+
+
 def _slug(s: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", (s or "").lower()).strip("_")
 
@@ -188,14 +225,17 @@ def _pick_columns_for_context(
     ctx: str,
 ) -> List[Dict[str, str]]:
     is_procurement, is_quality, is_maint, is_retail = _domain_flags(ctx)
-    is_inventory = bool(re.search(r"inventory|stock|sku|warehouse|reorder", ctx))
+    is_inventory = _is_material_inventory_ctx(ctx) or bool(re.search(r"inventory|stock|sku|warehouse|reorder", ctx))
     if is_procurement and not is_retail and not is_quality:
         if not _columns_match_procurement(table_cols):
             return _procurement_columns()
-    if is_inventory and not is_retail and not is_quality and not is_procurement:
+    if _is_vendor_procurement_ctx(ctx) and not is_retail:
+        if not _columns_match_procurement(table_cols):
+            return _procurement_columns()
+    if is_inventory and not is_retail and not (_prompt_explicit_quality(ctx) and is_quality) and not is_procurement:
         if "quantity_on_hand" not in _column_fields(table_cols) and "sku" not in _column_fields(table_cols):
             return _inventory_columns()
-    if is_quality and not is_maint:
+    if _prompt_explicit_quality(ctx) and is_quality and not is_maint:
         if not _columns_match_quality(table_cols):
             return _quality_event_columns()
     if is_maint and not is_quality:
@@ -213,7 +253,7 @@ def _existing_datasets_mismatch(defn: Dict[str, Any], ctx: str) -> bool:
         return False
     cols = existing[0].get("columns") or []
     is_procurement, is_quality, is_maint, _ = _domain_flags(ctx)
-    is_inventory = bool(re.search(r"inventory|stock|sku|warehouse|reorder", ctx))
+    is_inventory = _is_material_inventory_ctx(ctx) or bool(re.search(r"inventory|stock|sku|warehouse|reorder", ctx))
     if is_procurement and not is_maint and not is_quality:
         proc_fields = _column_fields(_procurement_columns())
         have = _column_fields(cols)
@@ -224,6 +264,8 @@ def _existing_datasets_mismatch(defn: Dict[str, Any], ctx: str) -> bool:
         have = _column_fields(cols)
         if have and not (have & inv_fields):
             return True
+    if is_inventory and _columns_match_quality(cols) and not _prompt_explicit_quality(ctx):
+        return True
     if is_quality and not is_maint and _columns_match_maintenance(cols) and not _columns_match_quality(cols):
         return True
     if is_maint and not is_quality and _columns_match_quality(cols) and not _columns_match_maintenance(cols):
@@ -254,17 +296,19 @@ def infer_source_datasets(
         # For LLM-authored apps, derive the sid from the actual context (not column sniffing)
         # so an inventory prompt never gets labelled maintenance_events.
         is_procurement, is_quality, is_maint, is_retail = _domain_flags(ctx)
-        is_inventory = bool(re.search(r"inventory|stock|sku|warehouse|reorder", ctx))
+        is_material = _is_material_inventory_ctx(ctx)
+        is_inventory = bool(re.search(r"inventory|stock|sku|warehouse|reorder", ctx)) or is_material
         is_vendor = bool(re.search(r"vendor|supplier", ctx))
         is_supply_chain = bool(re.search(r"supply.chain|purchase.order|\bpo\b|procurement|sourcing", ctx))
         is_ops_logistics = _is_operations_or_logistics(ctx)
+        explicit_quality = _prompt_explicit_quality(ctx)
         if llm_authored:
-            # Decide by context keywords, ignoring whatever columns the LLM happened to write
-            if is_supply_chain or is_vendor:
+            # Requirement keywords win over whatever inspection-shaped columns the LLM wrote.
+            if is_supply_chain or _is_vendor_procurement_ctx(ctx):
                 sid = "purchase_orders"
-            elif is_inventory:
+            elif is_inventory and not explicit_quality:
                 sid = "inventory_items"
-            elif is_quality and not is_ops_logistics:
+            elif explicit_quality and is_quality and not is_ops_logistics:
                 sid = "quality_inspections"
             elif is_retail:
                 sid = "sales_orders"
@@ -290,12 +334,22 @@ def infer_source_datasets(
                 sid = "quality_inspections"
             elif _columns_match_maintenance(table_cols):
                 sid = "maintenance_events"
+        canonical_cols = _columns_for_dataset_id(sid) or table_cols
+        if llm_authored and canonical_cols:
+            table_cols = canonical_cols
+        titles = {
+            "inventory_items": "Material & inventory records",
+            "purchase_orders": "Purchase orders & vendors",
+            "quality_inspections": "Quality inspection records",
+            "operational_events": "Operations records",
+            "maintenance_events": "Maintenance events",
+        }
         return [
             {
                 "id": sid,
                 "dataKey": f"{SOURCE_PREFIX}{sid}",
-                "title": "Operational records",
-                "description": "Enter one row per event. Dashboard KPIs, analytics tables, and charts are computed from this data.",
+                "title": titles.get(sid, "Operational records"),
+                "description": "Enter one row per record. Dashboard KPIs, analytics tables, and charts are computed from this data.",
                 "columns": table_cols,
             }
         ]
@@ -340,7 +394,29 @@ def infer_source_datasets(
             }
         ]
 
-    if re.search(r"quality|defect|scrap|\byield\b|fpy|inspection", ctx) and not _is_procurement(ctx):
+    if _is_material_inventory_ctx(ctx) and not _is_procurement(ctx) and not _prompt_explicit_quality(ctx):
+        return [
+            {
+                "id": "inventory_items",
+                "dataKey": f"{SOURCE_PREFIX}inventory_items",
+                "title": "Material & inventory records",
+                "description": "One row per SKU/location. Stock value, availability, and shortage KPIs are calculated from this sheet.",
+                "columns": _inventory_columns(),
+            }
+        ]
+
+    if _is_vendor_procurement_ctx(ctx) and not _is_procurement(ctx):
+        return [
+            {
+                "id": "purchase_orders",
+                "dataKey": f"{SOURCE_PREFIX}purchase_orders",
+                "title": "Purchase orders & vendors",
+                "description": "One row per PO. Spend, lead time, and open PO KPIs are calculated from this sheet.",
+                "columns": _procurement_columns(),
+            }
+        ]
+
+    if _prompt_explicit_quality(ctx) and re.search(r"quality|defect|scrap|\byield\b|fpy|inspection", ctx) and not _is_procurement(ctx):
         return [
             {
                 "id": "quality_inspections",
@@ -471,6 +547,91 @@ def _inventory_columns() -> List[Dict[str, str]]:
         {"field": "status", "header": "Status", "type": "string"},
         {"field": "last_counted_at", "header": "Last counted", "type": "datetime"},
     ]
+
+
+def align_llm_tables_to_canonical_source(
+    defn: Dict[str, Any],
+    *,
+    requirement: str = "",
+    prd: str = "",
+    seed_if_missing: bool = True,
+) -> Dict[str, Any]:
+    """Point dashboard tables and source rows at the dataset implied by the prompt, not LLM inspection drift."""
+    meta = dict(defn.get("meta") or {})
+    if str(meta.get("dataSource") or "") == "upload":
+        return defn
+    if "llm" not in str(meta.get("generatedBy") or "").lower():
+        return defn
+
+    out = dict(defn)
+    datasets = infer_source_datasets(out, requirement=requirement, prd=prd)
+    if not datasets:
+        return out
+    ds = datasets[0]
+    dk = str(ds.get("dataKey") or "")
+    cols = ds.get("columns") or []
+    if not dk or not cols:
+        return out
+
+    meta["sourceDatasets"] = datasets
+    out["meta"] = meta
+    bag = dict(out.get("data") or out.get("mock") or {})
+
+    for stale in list(bag.keys()):
+        sk = str(stale)
+        if sk.startswith(SOURCE_PREFIX) and sk != dk:
+            bag.pop(stale, None)
+
+    from app_builder.services.source_data_seeder import ensure_definition_seed_salt, seed_rows_for_dataset
+    from app_builder.services.source_data_constants import DEFAULT_SOURCE_SEED_ROWS
+
+    if seed_if_missing and (not isinstance(bag.get(dk), list) or not bag.get(dk)):
+        seed_salt = ensure_definition_seed_salt(out)
+        bag[dk] = seed_rows_for_dataset(
+            ds, row_count=DEFAULT_SOURCE_SEED_ROWS, human_headers=False, seed_salt=seed_salt,
+        )
+
+    from app_builder.services.page_layout_intent import resolve_dashboard_page_id
+
+    page_tuples = [(str(p.get("id") or ""), str(p.get("title") or "")) for p in out.get("pages") or [] if isinstance(p, dict)]
+    nav_ids = [str(n.get("pageId") or "") for n in out.get("navigation") or [] if isinstance(n, dict)]
+    dash_id = resolve_dashboard_page_id(page_tuples, nav_ids)
+
+    table_title = str(ds.get("title") or "Records")
+    for page in out.get("pages") or []:
+        if not isinstance(page, dict):
+            continue
+        pid = str(page.get("id") or "")
+        blocks = []
+        for block in page.get("blocks") or []:
+            if not isinstance(block, dict):
+                blocks.append(block)
+                continue
+            if block.get("type") != "dataTable":
+                blocks.append(block)
+                continue
+            if pid == dash_id:
+                blocks.append({
+                    **block,
+                    "dataKey": dk,
+                    "title": table_title,
+                    "columns": cols,
+                    "searchable": True,
+                })
+            # non-dashboard tables stripped later by enforce_page_role_blocks
+        page["blocks"] = blocks
+
+    # Mirror seeded rows on dashboard table dataKeys that are not the source key
+    for page in out.get("pages") or []:
+        if not isinstance(page, dict) or str(page.get("id") or "") != dash_id:
+            continue
+        for block in page.get("blocks") or []:
+            if isinstance(block, dict) and block.get("type") == "dataTable":
+                bag[str(block.get("dataKey") or dk)] = list(bag.get(dk) or [])
+
+    out["data"] = bag
+    out.pop("mock", None)
+    return out
 
 
 def build_template_sheets(
