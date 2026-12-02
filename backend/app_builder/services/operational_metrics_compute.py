@@ -802,7 +802,7 @@ def _seed_source_rows_in_bag(defn: Dict[str, Any], *, project_id: str = "") -> D
     seed_salt = ensure_definition_seed_salt(out, project_id=project_id)
     bag = dict(out.get("data") or out.get("mock") or {})
     meta = dict(out.get("meta") or {})
-    user_uploaded = str(meta.get("dataSource") or "") == "upload"
+    user_uploaded = str(meta.get("dataSource") or "").lower() in {"upload", "prompt"}
     changed = False
     for ds in get_source_datasets(out):
         if not isinstance(ds, dict):
@@ -1118,8 +1118,16 @@ def apply_source_data_pipeline(
     )
 
     out = detach_sap_similarity_for_prompt(dict(defn), prd=prd, requirement=requirement)
+    meta0 = out.get("meta") if isinstance(out.get("meta"), dict) else {}
+    ds0 = str(meta0.get("dataSource") or "").lower()
+    if ds0 not in {"upload", "prompt"}:
+        from app_builder.services.prompt_source_upload import apply_prompt_embedded_table
+
+        out, requirement = apply_prompt_embedded_table(out, requirement or "")
     llm_authored = _llm_authored_definition(out)
-    if llm_authored and str((out.get("meta") or {}).get("dataSource") or "") != "upload":
+    meta_after = out.get("meta") if isinstance(out.get("meta"), dict) else {}
+    prompt_data = str(meta_after.get("dataSource") or "").lower() in {"upload", "prompt"}
+    if llm_authored and not prompt_data:
         from app_builder.services.generated_data_validation import validate_generated_definition
         from app_builder.services.predict_config import attach_predict_config
 
@@ -1153,7 +1161,7 @@ def apply_source_data_pipeline(
         seed_if_empty = False
     # A file attached to the prompt already declares the columns. Inferring a
     # domain schema here would drop those rows before charts and download run.
-    keep_upload = str((out.get("meta") or {}).get("dataSource") or "") == "upload" and any(
+    keep_upload = str((out.get("meta") or {}).get("dataSource") or "").lower() in {"upload", "prompt"} and any(
         isinstance(ds, dict) and str(ds.get("dataKey") or "") == "source_uploaded_template"
         for ds in ((out.get("meta") or {}).get("sourceDatasets") or [])
     )
@@ -1162,7 +1170,7 @@ def apply_source_data_pipeline(
     seed_salt = ensure_definition_seed_salt(out, project_id=project_id)
     bag = dict(out.get("data") or out.get("mock") or {})
     meta = dict(out.get("meta") or {})
-    user_uploaded = str(meta.get("dataSource") or "") == "upload"
+    user_uploaded = str(meta.get("dataSource") or "").lower() in {"upload", "prompt"}
     if recompute_from_source is None:
         recompute_from_source = user_uploaded or should_seed_sap_tickets(out, prd=prd, requirement=requirement)
     if llm_authored and not user_uploaded:
@@ -1224,7 +1232,7 @@ def apply_source_data_pipeline(
     if meta.get("domain") == "sap" or (isinstance(caps, list) and "sap_similar_tickets" in caps):
         out = enrich_definition_tickets(out, force=False)
     meta = dict(out.get("meta") or {})
-    if llm_authored and str(meta.get("dataSource") or "") not in ("upload",):
+    if llm_authored and str(meta.get("dataSource") or "").lower() not in ("upload", "prompt"):
         meta["dataSource"] = "llm_generated"
         out["meta"] = meta
     if recompute_from_source:

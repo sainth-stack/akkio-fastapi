@@ -161,6 +161,9 @@ def generate_json_app_files(
         architecture=architecture,
         design_tokens=design_tokens,
     )
+    from app_builder.services.prompt_source_upload import merge_requirement_embedded_table
+
+    requirement, merged_plan = merge_requirement_embedded_table(requirement or "", merged_plan)
     prd_text, uiux_text = _coerce_plan_texts(merged_plan, prd, uiux)
 
     definition = app_definition or resolve_app_definition_sync(
@@ -230,6 +233,9 @@ async def run_json_app_codegen(
         architecture=architecture,
         design_tokens=design_tokens,
     )
+    from app_builder.services.prompt_source_upload import merge_requirement_embedded_table
+
+    requirement, merged_plan = merge_requirement_embedded_table(requirement or "", merged_plan)
     prd_text, uiux_text = _coerce_plan_texts(merged_plan, prd, uiux)
 
     from app_builder.services.app_definition_generator import resolve_app_display_name

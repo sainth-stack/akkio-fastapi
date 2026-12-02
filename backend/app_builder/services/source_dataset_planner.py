@@ -28,7 +28,23 @@ def _is_material_inventory_ctx(ctx: str) -> bool:
     )
 
 
+def _is_vendor_scorecard_ctx(ctx: str) -> bool:
+    """Vendor performance / master prompts mention defect rates but are not QC inspection apps."""
+    if not re.search(r"\bvendor\b|\bsupplier\b", ctx or "", re.I):
+        return False
+    return bool(
+        re.search(
+            r"vendor management|vendor master|vendor scorecard|vendor performance|"
+            r"vendor_id|annual_spend|on_time_delivery|risk_level|vendor_rating",
+            ctx or "",
+            re.I,
+        )
+    )
+
+
 def _prompt_explicit_quality(ctx: str) -> bool:
+    if _is_vendor_scorecard_ctx(ctx):
+        return False
     return bool(re.search(r"quality|defect|scrap|\byield\b|fpy|inspection|first pass", ctx or "", re.I))
 
 
@@ -38,7 +54,24 @@ def _is_vendor_procurement_ctx(ctx: str) -> bool:
     return not _prompt_explicit_quality(ctx)
 
 
+def _vendor_master_columns() -> List[Dict[str, str]]:
+    return [
+        {"field": "vendor_id", "header": "Vendor ID", "type": "string"},
+        {"field": "vendor_name", "header": "Vendor", "type": "string"},
+        {"field": "category", "header": "Category", "type": "string"},
+        {"field": "location", "header": "Location", "type": "string"},
+        {"field": "annual_spend_inr_lakh", "header": "Annual spend (₹ lakh)", "type": "number"},
+        {"field": "purchase_orders", "header": "Purchase orders", "type": "number"},
+        {"field": "on_time_delivery_pct", "header": "On-time delivery (%)", "type": "number"},
+        {"field": "defect_rate_pct", "header": "Defect rate (%)", "type": "number"},
+        {"field": "vendor_rating_out_of_5", "header": "Vendor rating", "type": "number"},
+        {"field": "risk_level", "header": "Risk", "type": "string"},
+    ]
+
+
 def _columns_for_dataset_id(sid: str) -> List[Dict[str, str]]:
+    if sid == "vendor_master":
+        return _vendor_master_columns()
     if sid == "purchase_orders":
         return _procurement_columns()
     if sid == "inventory_items":
@@ -220,6 +253,15 @@ def _columns_match_procurement(table_cols: List[Dict[str, str]]) -> bool:
     return bool(fields & {"po_number", "order_value", "vendor"})
 
 
+def _columns_match_vendor_master(table_cols: List[Dict[str, Any]]) -> bool:
+    fields = _column_fields(table_cols)
+    if "vendor_id" in fields:
+        return True
+    if "vendor_name" not in fields:
+        return False
+    return bool(fields & {"annual_spend_inr_lakh", "annual_spend", "on_time_delivery_pct", "risk_level"})
+
+
 def _pick_columns_for_context(
     table_cols: List[Dict[str, str]],
     ctx: str,
@@ -287,6 +329,32 @@ def infer_source_datasets(
     if isinstance(existing, list) and existing and not _existing_datasets_mismatch(defn, ctx):
         return existing
 
+    from app_builder.services.prompt_source_upload import (
+        SOURCE_KEY,
+        _field_name,
+        extract_embedded_table_from_requirement,
+    )
+
+    embedded = extract_embedded_table_from_requirement(requirement or "")
+    if embedded and embedded.get("rows"):
+        used_fields: set = set()
+        headers = [str(c).strip() for c in (embedded.get("columns") or []) if str(c).strip()]
+        column_defs = []
+        for i, header in enumerate(headers):
+            field = _field_name(header, used_fields, i)
+            column_defs.append(
+                {"field": field, "header": header, "type": _column_type(field, header)},
+            )
+        return [
+            {
+                "id": "uploaded_template",
+                "dataKey": SOURCE_KEY,
+                "title": "Prompt data",
+                "description": "Rows and columns from the user prompt (single source of truth).",
+                "columns": column_defs,
+            }
+        ]
+
     page_id, table_cols = _find_primary_table(defn)
 
     llm_authored = "llm" in str((defn.get("meta") or {}).get("generatedBy") or "").lower()
@@ -304,7 +372,11 @@ def infer_source_datasets(
         explicit_quality = _prompt_explicit_quality(ctx)
         if llm_authored:
             # Requirement keywords win over whatever inspection-shaped columns the LLM wrote.
-            if is_supply_chain or _is_vendor_procurement_ctx(ctx):
+            if _columns_match_vendor_master(table_cols) or (
+                _is_vendor_scorecard_ctx(ctx) and is_vendor and not explicit_quality
+            ):
+                sid = "vendor_master"
+            elif is_supply_chain or _is_vendor_procurement_ctx(ctx):
                 sid = "purchase_orders"
             elif is_inventory and not explicit_quality:
                 sid = "inventory_items"
@@ -336,8 +408,12 @@ def infer_source_datasets(
                 sid = "maintenance_events"
         canonical_cols = _columns_for_dataset_id(sid) or table_cols
         if llm_authored and canonical_cols:
-            table_cols = canonical_cols
+            if sid == "vendor_master" and not _columns_match_vendor_master(table_cols):
+                table_cols = canonical_cols
+            elif sid != "vendor_master":
+                table_cols = canonical_cols
         titles = {
+            "vendor_master": "Vendor scorecard",
             "inventory_items": "Material & inventory records",
             "purchase_orders": "Purchase orders & vendors",
             "quality_inspections": "Quality inspection records",
@@ -402,6 +478,17 @@ def infer_source_datasets(
                 "title": "Material & inventory records",
                 "description": "One row per SKU/location. Stock value, availability, and shortage KPIs are calculated from this sheet.",
                 "columns": _inventory_columns(),
+            }
+        ]
+
+    if _is_vendor_scorecard_ctx(ctx) and not _is_procurement(ctx):
+        return [
+            {
+                "id": "vendor_master",
+                "dataKey": f"{SOURCE_PREFIX}vendor_master",
+                "title": "Vendor scorecard",
+                "description": "One row per vendor. Spend, delivery, defect, and risk KPIs are calculated from this sheet.",
+                "columns": _vendor_master_columns(),
             }
         ]
 
@@ -558,7 +645,12 @@ def align_llm_tables_to_canonical_source(
 ) -> Dict[str, Any]:
     """Point dashboard tables and source rows at the dataset implied by the prompt, not LLM inspection drift."""
     meta = dict(defn.get("meta") or {})
-    if str(meta.get("dataSource") or "") == "upload":
+    ds = str(meta.get("dataSource") or "").lower()
+    if ds in {"upload", "prompt"} or str(meta.get("dataTruth") or "").lower() == "prompt":
+        return defn
+    from app_builder.services.prompt_source_upload import extract_embedded_table_from_requirement
+
+    if extract_embedded_table_from_requirement(requirement):
         return defn
     if "llm" not in str(meta.get("generatedBy") or "").lower():
         return defn

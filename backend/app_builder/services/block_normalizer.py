@@ -42,9 +42,11 @@ def _infer_table_columns(block: Dict[str, Any], page_id: str, title: str, *, prd
         _inventory_columns,
         _is_material_inventory_ctx,
         _is_vendor_procurement_ctx,
+        _is_vendor_scorecard_ctx,
         _pick_columns_for_context,
         _procurement_columns,
         _prompt_explicit_quality,
+        _vendor_master_columns,
     )
 
     picked = _pick_columns_for_context([{"field": "id", "header": "ID"}], blob)
@@ -55,6 +57,8 @@ def _infer_table_columns(block: Dict[str, Any], page_id: str, title: str, *, prd
     is_maint = bool(
         re.search(r"maintenance|\bmtbf\b|\bmttr\b|work order|downtime|\boee\b|equipment", blob)
     )
+    if _is_vendor_scorecard_ctx(blob) and not is_maint:
+        return [{k: v for k, v in c.items() if k != "type"} for c in _vendor_master_columns()]
     if _is_vendor_procurement_ctx(blob) and not is_maint:
         return [{k: v for k, v in c.items() if k != "type"} for c in _procurement_columns()]
     if is_inventory and not is_maint:

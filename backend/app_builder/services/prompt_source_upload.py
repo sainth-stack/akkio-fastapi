@@ -8,12 +8,115 @@ from __future__ import annotations
 import io
 import logging
 import re
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger("app_builder.prompt_source_upload")
 
 MAX_UPLOAD_ROWS = 2000
 SOURCE_KEY = "source_uploaded_template"
+
+
+def _split_line(line: str, delim: str) -> List[str]:
+    if delim != ",":
+        return [c.strip() for c in line.split(delim)]
+    cells: List[str] = []
+    current: List[str] = []
+    quoted = False
+    for ch in line:
+        if ch == '"':
+            quoted = not quoted
+        elif ch == "," and not quoted:
+            cells.append("".join(current).strip())
+            current = []
+        else:
+            current.append(ch)
+    cells.append("".join(current).strip())
+    return cells
+
+
+def parse_delimited_table_text(text: str) -> Optional[Dict[str, Any]]:
+    """Parse a CSV/TSV block (header + rows). Returns None if the text is not a table."""
+    lines = [ln.strip() for ln in str(text or "").splitlines() if ln.strip()]
+    if len(lines) < 2:
+        return None
+    delim = "\t" if "\t" in lines[0] else ","
+    columns = [c for c in _split_line(lines[0], delim) if c]
+    if len(columns) < 1:
+        return None
+    rows: List[Dict[str, Any]] = []
+    for line in lines[1:]:
+        cells = _split_line(line, delim)
+        if not any(c.strip() for c in cells):
+            continue
+        row = {col: _cell(cells[i] if i < len(cells) else "") for i, col in enumerate(columns)}
+        if any(v != "" for v in row.values()):
+            rows.append(row)
+        if len(rows) >= MAX_UPLOAD_ROWS:
+            break
+    if not rows:
+        return None
+    return {"columns": columns[:40], "rows": rows}
+
+
+def split_prompt_and_embedded_table(text: str) -> Tuple[str, Optional[Dict[str, Any]]]:
+    """
+    Match frontend splitPromptAndTable: requirement text before the table; table is the dataset.
+    Requires >=3 columns on header and first data row so comma-heavy sentences are not split.
+    """
+    lines = str(text or "").splitlines()
+    for i in range(len(lines) - 1):
+        use_tabs = "\t" in lines[i] and "\t" in lines[i + 1]
+        delim = "\t" if use_tabs else ","
+        header_cells = len([c for c in _split_line(lines[i], delim) if c])
+        next_cells = len([c for c in _split_line(lines[i + 1], delim) if c])
+        if header_cells < 3 or abs(header_cells - next_cells) > 1:
+            continue
+        table = parse_delimited_table_text("\n".join(lines[i:]))
+        if not table or len(table.get("columns") or []) < 3:
+            continue
+        prompt = "\n".join(lines[:i]).strip()
+        table["filename"] = "prompt-table.csv"
+        return prompt, table
+    return str(text or "").strip(), None
+
+
+def extract_embedded_table_from_requirement(requirement: str) -> Optional[Dict[str, Any]]:
+    _, table = split_prompt_and_embedded_table(requirement or "")
+    return table
+
+
+def merge_requirement_embedded_table(
+    requirement: str,
+    plan_json: Optional[Dict[str, Any]],
+) -> Tuple[str, Dict[str, Any]]:
+    """Strip an embedded table from the requirement and stash it on plan_json.source_upload."""
+    plan = dict(plan_json or {})
+    prompt_only, embedded_table = split_prompt_and_embedded_table(requirement or "")
+    if not embedded_table:
+        return requirement or "", plan
+    req = prompt_only or requirement or ""
+    if not (isinstance(plan.get("source_upload"), dict) and plan["source_upload"].get("rows")):
+        plan["source_upload"] = embedded_table
+    return req, plan
+
+
+def apply_prompt_embedded_table(
+    defn: Dict[str, Any],
+    requirement: str,
+    *,
+    stripped_requirement: Optional[str] = None,
+) -> Tuple[Dict[str, Any], str]:
+    """When the requirement embeds a TSV/CSV block, that table is the only source data."""
+    prompt, table = split_prompt_and_embedded_table(requirement or "")
+    if not table:
+        return defn, requirement or ""
+    req = stripped_requirement if stripped_requirement is not None else (prompt or requirement or "")
+    out = apply_uploaded_source(defn, table, requirement=req)
+    meta = dict(out.get("meta") or {})
+    meta["dataSource"] = "prompt"
+    meta["dataTruth"] = "prompt"
+    out["meta"] = meta
+    return out, req
 
 
 def _cell(value: Any) -> Any:
@@ -128,7 +231,8 @@ def apply_uploaded_source(
 
     out = dict(defn)
     meta = dict(out.get("meta") or {})
-    meta["dataSource"] = "upload"
+    meta["dataSource"] = str(meta.get("dataSource") or "upload")
+    meta.setdefault("dataTruth", "upload")
     meta["uploadedFile"] = str(upload.get("filename") or "pasted-table.csv")
     if requirement:
         meta["requirement"] = requirement
@@ -208,7 +312,8 @@ def apply_uploaded_source(
     out["data"] = data
     out["mock"] = dict(data)
     meta = dict(out.get("meta") or {})
-    meta["dataSource"] = "upload"
+    meta.setdefault("dataSource", "upload")
+    meta.setdefault("dataTruth", meta["dataSource"])
     meta["sourceDatasets"] = [
         {
             "id": "uploaded_template",

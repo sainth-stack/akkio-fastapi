@@ -445,6 +445,42 @@ class TestPromptSchema(unittest.TestCase):
         dash_table = aligned["pages"][0]["blocks"][0]
         self.assertEqual(dash_table["dataKey"], "source_inventory_items")
 
+    def test_vendor_prompt_table_is_source_of_truth_not_inspection(self):
+        from app_builder.services.operational_metrics_compute import apply_source_data_pipeline
+        from app_builder.services.source_dataset_planner import infer_source_datasets
+
+        req = """Manufacturing vendor management dashboard with KPIs and charts.
+vendor_id\tvendor_name\tcategory\tlocation\tannual_spend_inr_lakh\trisk_level
+VEN001\tApex Steel Works\tSteel\tBengaluru\t42\tLow
+VEN002\tGlobal Plastics\tPlastics\tHyderabad\t19\tHigh"""
+        defn = {
+            "meta": {"appName": "Vendors", "domain": "manufacturing", "generatedBy": "llm"},
+            "navigation": [{"label": "Dashboard", "path": "/", "icon": "Dashboard", "pageId": "dashboard"}],
+            "pages": [{
+                "id": "dashboard",
+                "title": "Dashboard",
+                "blocks": [{
+                    "type": "dataTable",
+                    "dataKey": "table_dashboard",
+                    "columns": [
+                        {"field": "inspection_id", "header": "Inspection ID"},
+                        {"field": "defect_rate_pct", "header": "Defect rate (%)"},
+                    ],
+                }],
+            }],
+            "data": {},
+        }
+        ds = infer_source_datasets(defn, requirement=req)
+        self.assertIn(ds[0]["id"], {"vendor_master", "uploaded_template"})
+        self.assertNotIn("inspection_id", {c["field"] for c in ds[0]["columns"]})
+
+        piped = apply_source_data_pipeline(defn, requirement=req, seed_if_empty=True, recompute_from_source=True)
+        rows = piped["data"]["source_uploaded_template"]
+        self.assertEqual(rows[0]["vendor_id"], "VEN001")
+        self.assertEqual(rows[1]["vendor_name"], "Global Plastics")
+        self.assertNotIn("inspection_id", rows[0])
+        self.assertEqual(str(piped["meta"].get("dataSource")), "prompt")
+
 
 if __name__ == "__main__":
     unittest.main()
