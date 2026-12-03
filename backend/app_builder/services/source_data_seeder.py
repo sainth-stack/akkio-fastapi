@@ -88,6 +88,20 @@ def _cell(field: str, header: str, i: int, rng: random.Random) -> Any:
         return rng.choice(_OPERATORS)
     if "work_order" in f or f == "id" and "order" in h:
         return f"WO-{1000 + i}"
+    if "vendor_id" in f:
+        return f"VEN{(i + 1):03d}"
+    if "vendor_name" in f or (f == "vendor" and "vendor" in h):
+        return rng.choice(
+            (
+                "Apex Steel Works",
+                "Prime Components",
+                "ElectroMax Industries",
+                "Global Plastics",
+                "Titan Industrial Supply",
+            )
+        )
+    if "risk_level" in f:
+        return rng.choice(("Low", "Medium", "High"))
     if "inspection" in f and "id" in f:
         year = 2025 + (i % 24) // 12
         return f"INS-{year}-{i + 1:04d}"
@@ -249,6 +263,8 @@ def _finalize_retail_row(row: Dict[str, Any], rng: random.Random) -> None:
 def _finalize_row(row: Dict[str, Any], dataset: Dict[str, Any], rng: random.Random) -> None:
     sid = f"{dataset.get('id') or ''} {dataset.get('dataKey') or ''}".lower()
     fields = {str(c.get("field") or "").lower() for c in (dataset.get("columns") or [])}
+    if "vendor_master" in sid or "vendor_id" in fields:
+        return
     if "quality" in sid or "first_pass_yield_pct" in fields:
         _finalize_quality_row(row, rng)
     elif "maintenance" in sid or "work_order_id" in fields:

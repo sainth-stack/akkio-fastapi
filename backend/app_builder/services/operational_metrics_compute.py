@@ -1135,7 +1135,7 @@ def apply_source_data_pipeline(
         from app_builder.services.source_dataset_planner import align_llm_tables_to_canonical_source
 
         out = align_llm_tables_to_canonical_source(
-            out, requirement=requirement, prd=prd, seed_if_missing=True,
+            out, requirement=requirement, prd="", seed_if_missing=True,
         )
         meta = dict(out.get("meta") or {})
         meta.update(dataSource="llm_generated", dataModel="llm_generated_v1")
@@ -1166,7 +1166,7 @@ def apply_source_data_pipeline(
         for ds in ((out.get("meta") or {}).get("sourceDatasets") or [])
     )
     if not keep_upload:
-        out = ensure_source_datasets_on_definition(out, requirement=requirement, prd=prd)
+        out = ensure_source_datasets_on_definition(out, requirement=requirement, prd="")
     seed_salt = ensure_definition_seed_salt(out, project_id=project_id)
     bag = dict(out.get("data") or out.get("mock") or {})
     meta = dict(out.get("meta") or {})

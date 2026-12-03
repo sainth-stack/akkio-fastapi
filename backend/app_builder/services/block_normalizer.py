@@ -37,7 +37,7 @@ def _is_placeholder_header(header: str) -> bool:
 def _infer_table_columns(block: Dict[str, Any], page_id: str, title: str, *, prd: str = "") -> List[Dict[str, Any]]:
     from app_builder.services.prd_driven_layout import _maintenance_analytics_columns
 
-    blob = f"{prd} {page_id} {title} {block.get('title') or ''}".lower()
+    blob = f"{prd or ''}".lower()
     from app_builder.services.source_dataset_planner import (
         _inventory_columns,
         _is_material_inventory_ctx,
@@ -54,6 +54,7 @@ def _infer_table_columns(block: Dict[str, Any], page_id: str, title: str, *, prd
         return [{k: v for k, v in c.items() if k != "type"} for c in picked]
 
     is_inventory = _is_material_inventory_ctx(blob) or bool(re.search(r"inventory|stock|sku|warehouse|reorder", blob))
+    is_vendor = bool(re.search(r"vendor|supplier", blob))
     is_maint = bool(
         re.search(r"maintenance|\bmtbf\b|\bmttr\b|work order|downtime|\boee\b|equipment", blob)
     )
@@ -200,8 +201,7 @@ def apply_prompt_table_schema(
     """Replace default plant-maintenance tables when the prompt asks for another domain."""
     if _prompt_requests_maintenance(requirement, prd):
         return defn
-    blob = f"{requirement}\n{prd}"
-    columns = _infer_table_columns({}, "records", "Records", prd=blob)
+    columns = _infer_table_columns({}, "records", "Records", prd=requirement or "")
     if not columns:
         return defn
     title = "Records"

@@ -793,6 +793,7 @@ def finalize_app_definition(
     requirement: str = "",
     design_tokens: Optional[Dict[str, Any]] = None,
     theme_variation_seed: str = "",
+    plan_json: Optional[Dict[str, Any]] = None,
 ) -> AppDefinition:
     """Ensure mock data exists for every block reference; align nav pageIds."""
     from app_builder.services.page_layout_intent import strip_misplaced_kpi_blocks
@@ -813,6 +814,18 @@ def finalize_app_definition(
         )
         from app_builder.services.generated_data_validation import validate_generated_definition
         from app_builder.services.operational_metrics_compute import apply_source_data_pipeline
+        from app_builder.services.prompt_source_upload import (
+            apply_prompt_embedded_table,
+            apply_uploaded_source,
+        )
+
+        dumped = defn.model_dump(mode="json")
+        upload = (plan_json or {}).get("source_upload") if isinstance(plan_json, dict) else None
+        if isinstance(upload, dict) and upload.get("rows"):
+            dumped = apply_uploaded_source(dumped, upload, requirement=requirement or "")
+        else:
+            dumped, requirement = apply_prompt_embedded_table(dumped, requirement or "")
+        defn = AppDefinition.model_validate(dumped)
         from app_builder.services.app_theme_generator import apply_theme_to_chart_blocks
         from app_builder.services.dashboard_layout import apply_dashboard_analytics_product_rules
         from app_builder.services.intelligence_pages import ensure_intelligence_features
@@ -826,18 +839,18 @@ def finalize_app_definition(
         defn = repair_broken_data_table_blocks(defn, prd=prd, llm_authored=True)
         defn = normalize_app_definition_blocks(defn, prd=prd)
         defn = apply_dashboard_analytics_product_rules(defn, prd=prd, requirement=requirement)
-        defn = apply_prompt_table_schema(defn, requirement=requirement, prd=prd)
+        defn = apply_prompt_table_schema(defn, requirement=requirement, prd="")
         defn = enforce_page_role_blocks(defn, prd=prd)
         defn = enforce_kpis_on_dashboard_only(defn, prd=prd, requirement=requirement)
         defn = strip_export_download_ui(defn)
         if re.search(r"\b(predict|forecast|rag|chat|assistant)\b", f"{requirement} {prd}", re.I):
             defn = ensure_intelligence_features(defn, prd=prd, requirement=requirement)
         defn = ensure_observability_features(defn, prd=prd, requirement=requirement)
-        validate_generated_definition(defn)
         defn = apply_theme_to_chart_blocks(defn, replace_generic_colors=True)
         piped = apply_source_data_pipeline(
-            defn.model_dump(mode="json"), requirement=requirement, prd=prd, seed_if_empty=False,
+            defn.model_dump(mode="json"), requirement=requirement, prd="", seed_if_empty=False,
         )
+        validate_generated_definition(AppDefinition.model_validate({**piped, "mock": piped.get("data") or {}}))
         return AppDefinition.model_validate({**piped, "mock": piped.get("data") or {}})
     from app_builder.services.page_layout_intent import (
         enforce_kpis_on_dashboard_only,
@@ -1159,6 +1172,7 @@ async def resolve_app_definition(
                     if isinstance(plan_json.get("design_tokens"), dict)
                     else None,
                     theme_variation_seed=str(plan_json.get("theme_variation_seed") or ""),
+                    plan_json=plan_json,
                 )
         if llm_def is not None:
             llm_def.meta.appName = resolve_app_display_name(
@@ -1234,5 +1248,6 @@ def resolve_app_definition_sync(
         prd=prd,
         requirement=requirement,
         design_tokens=plan_json.get("design_tokens") if isinstance(plan_json.get("design_tokens"), dict) else None,
+        plan_json=plan_json,
         theme_variation_seed=str(plan_json.get("theme_variation_seed") or ""),
     )

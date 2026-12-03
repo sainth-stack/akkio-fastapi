@@ -34,6 +34,23 @@ def _split_line(line: str, delim: str) -> List[str]:
     return cells
 
 
+def _headers_look_like_data_columns(columns: List[str]) -> bool:
+    """Reject '(Dashboard, Analytics, Reports)' prose splits — real sheets use field-like headers."""
+    cleaned = [str(c or "").strip() for c in columns if str(c or "").strip()]
+    if len(cleaned) < 3:
+        return False
+    ok = 0
+    for h in cleaned:
+        if len(h) > 64 or any(ch in h for ch in "()[]{}"):
+            return False
+        if " " in h and "_" not in h:
+            return False
+        slug = re.sub(r"[^a-z0-9_]+", "_", h.lower()).strip("_")
+        if re.match(r"^[a-z][a-z0-9_]{1,48}$", slug):
+            ok += 1
+    return ok >= 3
+
+
 def parse_delimited_table_text(text: str) -> Optional[Dict[str, Any]]:
     """Parse a CSV/TSV block (header + rows). Returns None if the text is not a table."""
     lines = [ln.strip() for ln in str(text or "").splitlines() if ln.strip()]
@@ -67,9 +84,12 @@ def split_prompt_and_embedded_table(text: str) -> Tuple[str, Optional[Dict[str, 
     for i in range(len(lines) - 1):
         use_tabs = "\t" in lines[i] and "\t" in lines[i + 1]
         delim = "\t" if use_tabs else ","
-        header_cells = len([c for c in _split_line(lines[i], delim) if c])
+        headers = [c for c in _split_line(lines[i], delim) if c]
+        header_cells = len(headers)
         next_cells = len([c for c in _split_line(lines[i + 1], delim) if c])
         if header_cells < 3 or abs(header_cells - next_cells) > 1:
+            continue
+        if not use_tabs and not _headers_look_like_data_columns(headers):
             continue
         table = parse_delimited_table_text("\n".join(lines[i:]))
         if not table or len(table.get("columns") or []) < 3:

@@ -34,6 +34,19 @@ function coerce(value) {
   return text;
 }
 
+function headersLookLikeDataColumns(columns) {
+  const cleaned = columns.map((c) => String(c || '').trim()).filter(Boolean);
+  if (cleaned.length < 3) return false;
+  let ok = 0;
+  for (const h of cleaned) {
+    if (h.length > 64 || /[()[\]{}]/.test(h)) return false;
+    if (h.includes(' ') && !h.includes('_')) return false;
+    const slug = h.toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_|_$/g, '');
+    if (/^[a-z][a-z0-9_]{1,48}$/.test(slug)) ok += 1;
+  }
+  return ok >= 3;
+}
+
 /** Header row plus data rows. Returns null when the text is not a table. */
 export function parseDelimited(text) {
   const lines = String(text || '')
@@ -70,9 +83,11 @@ export function splitPromptAndTable(text) {
   for (let i = 0; i < lines.length - 1; i += 1) {
     const useTabs = lines[i].includes('\t') && lines[i + 1].includes('\t');
     const delim = useTabs ? '\t' : ',';
-    const headerCells = splitLine(lines[i], delim).filter(Boolean).length;
+    const headers = splitLine(lines[i], delim).filter(Boolean);
+    const headerCells = headers.length;
     const nextCells = splitLine(lines[i + 1], delim).filter(Boolean).length;
     if (headerCells < 3 || Math.abs(headerCells - nextCells) > 1) continue;
+    if (!useTabs && !headersLookLikeDataColumns(headers)) continue;
     const table = parseDelimited(lines.slice(i).join('\n'));
     if (!table || table.columns.length < 3) continue;
     return { prompt: lines.slice(0, i).join('\n').trim(), table };

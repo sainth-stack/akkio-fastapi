@@ -32,9 +32,10 @@ def _is_vendor_scorecard_ctx(ctx: str) -> bool:
     """Vendor performance / master prompts mention defect rates but are not QC inspection apps."""
     if not re.search(r"\bvendor\b|\bsupplier\b", ctx or "", re.I):
         return False
+    if re.search(r"vendor management|vendor master|vendor scorecard|vendor performance", ctx or "", re.I):
+        return True
     return bool(
         re.search(
-            r"vendor management|vendor master|vendor scorecard|vendor performance|"
             r"vendor_id|annual_spend|on_time_delivery|risk_level|vendor_rating",
             ctx or "",
             re.I,
@@ -104,6 +105,11 @@ def _ctx(defn: Dict[str, Any], requirement: str = "", prd: str = "") -> str:
         parts.append(str(page.get("title") or ""))
         parts.append(str(page.get("subtitle") or ""))
     return " ".join(parts).lower()
+
+
+def _data_ctx(defn: Dict[str, Any], requirement: str = "") -> str:
+    """Context for dataset routing and seeding — user prompt only (not PRD or LLM page copy)."""
+    return (requirement or "").strip().lower()
 
 
 def _column_type(field: str, header: str) -> str:
@@ -324,7 +330,7 @@ def infer_source_datasets(
     """
     Derive 1–2 source tables from PRD + page blocks (agent can replace this later).
     """
-    ctx = _ctx(defn, requirement, prd)
+    ctx = _data_ctx(defn, requirement)
     existing = (defn.get("meta") or {}).get("sourceDatasets")
     if isinstance(existing, list) and existing and not _existing_datasets_mismatch(defn, ctx):
         return existing
@@ -584,9 +590,10 @@ def ensure_source_datasets_on_definition(
 ) -> Dict[str, Any]:
     out = dict(defn)
     meta = dict(out.get("meta") or {})
-    datasets = infer_source_datasets(out, requirement=requirement, prd=prd)
+    datasets = infer_source_datasets(out, requirement=requirement, prd="")
     meta["sourceDatasets"] = datasets
     meta.setdefault("dataModel", "source_compute_v1")
+    meta["dataTruth"] = meta.get("dataTruth") or "prompt"
     out["meta"] = meta
     return out
 
@@ -656,7 +663,7 @@ def align_llm_tables_to_canonical_source(
         return defn
 
     out = dict(defn)
-    datasets = infer_source_datasets(out, requirement=requirement, prd=prd)
+    datasets = infer_source_datasets(out, requirement=requirement, prd="")
     if not datasets:
         return out
     ds = datasets[0]

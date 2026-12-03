@@ -65,7 +65,7 @@ Rules:
 - Include charts for bullets under **Charts:** or **Include:** on that page (use distinct titles and series names from the bullet text).
 - On Dashboard: include KPI row when **KPIs:** exist; include line/bar charts only when the page section lists chart bullets (do not add charts if none are listed).
 - Include dataTable ONLY when **Table columns:** explicitly lists columns in the PRD section above. Column field names and headers MUST be taken verbatim from those bullets.
-- CRITICAL — table columns must match the user's business domain. For material / inventory / material management: use sku, product_name, warehouse, quantity_on_hand, reorder_point, unit_cost, status — NEVER inspection_id, production_line, units_inspected unless the prompt explicitly asks for quality inspection. For manufacturing vendor (without quality inspection): use po_number, vendor, order_value, lead_time_days, status. For vendor quality only when prompt says inspection/defect/yield: use vendor, inspection_lot, defect_rate_pct, yield_pct, status. For procurement: use po_number, vendor, order_value, lead_time_days, status. NEVER default to work_order_id, machine, production_line, mtbf_hours, mttr_hours, downtime_hours, root_cause unless the prompt is explicitly about plant maintenance.
+- CRITICAL — table columns must match the user's business domain. For material / inventory / material management: use sku, product_name, warehouse, quantity_on_hand, reorder_point, unit_cost, status — NEVER inspection_id, production_line, units_inspected unless the prompt explicitly asks for quality inspection. For vendor management / vendor scorecard: use vendor_id, vendor_name, category, location, annual_spend_inr_lakh, purchase_orders, on_time_delivery_pct, defect_rate_pct, vendor_rating_out_of_5, risk_level — NEVER inspection_id or production_line. For procurement-only (purchase orders): use po_number, vendor, order_value, lead_time_days, status. For quality inspection only when the prompt explicitly asks for inspection/yield on production lines: use inspection_id, production_line, defect_rate_pct, first_pass_yield_pct. NEVER default to work_order_id, machine, production_line, mtbf_hours, mttr_hours, downtime_hours, root_cause unless the prompt is explicitly about plant maintenance.
 - Analytics and Reports pages: charts only — no kpiRow and no dataTable on those routes (dashboard carries KPIs and the main table).
 - dataTable columns MUST use shape {{ "field": "snake_case_key", "header": "Human label" }} — never empty field/header; do not use title/dataKey on column objects.
 - Include filterBar only when **Filters:** lists filters. Do NOT add actionBar for export, download, PDF, or CSV — the UI is view-only.
@@ -579,4 +579,5 @@ def _finalize_llm_definition(
         requirement=requirement,
         design_tokens=tokens,
         theme_variation_seed=seed,
+        plan_json=plan,
     )

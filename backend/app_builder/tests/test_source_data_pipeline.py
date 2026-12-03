@@ -481,6 +481,47 @@ VEN002\tGlobal Plastics\tPlastics\tHyderabad\t19\tHigh"""
         self.assertNotIn("inspection_id", rows[0])
         self.assertEqual(str(piped["meta"].get("dataSource")), "prompt")
 
+    def test_vendor_prompt_ignores_prd_inspection_keywords_for_data(self):
+        from app_builder.services.operational_metrics_compute import apply_source_data_pipeline
+        from app_builder.services.source_dataset_planner import align_llm_tables_to_canonical_source
+
+        req = (
+            "build a manufacturing Vendor management (Dashboard, Analytics, Reports)\n"
+            "with RAG chat, Predict, and LLM observability"
+        )
+        prd = (
+            "# Quality inspection\n"
+            "Track inspection_id, production_line, units_inspected, defect_rate_pct, first_pass_yield_pct\n"
+        )
+        defn = {
+            "meta": {"appName": "Vendors", "domain": "manufacturing", "generatedBy": "llm"},
+            "navigation": [{"label": "Dashboard", "path": "/", "icon": "Dashboard", "pageId": "dashboard"}],
+            "pages": [{
+                "id": "dashboard",
+                "title": "Dashboard",
+                "blocks": [{
+                    "type": "dataTable",
+                    "dataKey": "table_dashboard",
+                    "columns": [
+                        {"field": "inspection_id", "header": "Inspection ID"},
+                        {"field": "defect_rate_pct", "header": "Defect rate (%)"},
+                    ],
+                }],
+            }],
+            "data": {},
+        }
+        aligned = align_llm_tables_to_canonical_source(defn, requirement=req, prd=prd, seed_if_missing=True)
+        dk = "source_vendor_master"
+        self.assertIn(dk, aligned.get("data") or {})
+        row = aligned["data"][dk][0]
+        self.assertIn("vendor_id", row)
+        self.assertNotIn("inspection_id", row)
+
+        piped = apply_source_data_pipeline(defn, requirement=req, prd=prd, seed_if_empty=True)
+        rows = piped["data"].get(dk) or piped["data"].get("source_uploaded_template") or []
+        self.assertTrue(rows)
+        self.assertNotIn("inspection_id", rows[0])
+
 
 if __name__ == "__main__":
     unittest.main()
