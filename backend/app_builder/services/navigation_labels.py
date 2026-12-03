@@ -63,7 +63,35 @@ def _canonicalize_special_page(page: Dict[str, Any]) -> Dict[str, Any]:
     blob = f"{pid} {title}".lower()
     if "observability" in blob and pid != "observability":
         page = {**page, "id": "observability", "title": "Observability"}
+    if re.search(r"\bpredict\b", blob) and pid not in ("predict", "forecasting"):
+        page = {**page, "id": "predict", "title": "Predict"}
     return page
+
+
+def _dedupe_pages_by_id(pages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Keep one page per id after canonicalization (LLM Observability + injected Observability)."""
+    merged: Dict[str, Dict[str, Any]] = {}
+    order: List[str] = []
+    for page in pages:
+        if not isinstance(page, dict):
+            continue
+        pid = str(page.get("id") or "").strip()
+        if not pid:
+            continue
+        if pid not in merged:
+            merged[pid] = dict(page)
+            order.append(pid)
+            continue
+        prior = merged[pid]
+        prior_blocks = list(prior.get("blocks") or [])
+        new_blocks = list(page.get("blocks") or [])
+        if len(new_blocks) > len(prior_blocks):
+            prior["blocks"] = new_blocks
+        for key in ("title", "subtitle"):
+            if page.get(key) and not prior.get(key):
+                prior[key] = page[key]
+        merged[pid] = prior
+    return [merged[pid] for pid in order]
 
 
 def _prune_junk_nav_pages(defn: Dict[str, Any]) -> Dict[str, Any]:
@@ -82,6 +110,7 @@ def _prune_junk_nav_pages(defn: Dict[str, Any]) -> Dict[str, Any]:
             continue
         # Canonicalize BEFORE the plausibility check so "LLM Observability" → id=observability
         pages_in.append(_canonicalize_special_page(p))
+    pages_in = _dedupe_pages_by_id(pages_in)
 
     # keep_ids are always retained regardless of plausibility checks
     keep_ids = {"predict", "observability", "create_ticket", "similar_tickets"}

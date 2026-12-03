@@ -39,6 +39,33 @@ def ensure_observability_features(
 
     nav = list(defn.navigation or [])
     pages = list(defn.pages or [])
+
+    def _page_is_observability(p: PageDef) -> bool:
+        blob = f"{p.id} {p.title or ''}".lower()
+        return str(p.id) == "observability" or "observability" in blob
+
+    if any(_page_is_observability(p) for p in pages):
+        for p in pages:
+            if _page_is_observability(p) and p.id != "observability":
+                idx = pages.index(p)
+                pages[idx] = p.model_copy(update={"id": "observability", "title": p.title or "Observability"})
+                break
+        if any(n.pageId == "observability" for n in nav):
+            defn.navigation = nav
+            defn.pages = pages
+            return defn
+        nav.append(
+            NavItemDef(
+                label="Observability",
+                path="/observability",
+                icon="Insights",
+                pageId="observability",
+            )
+        )
+        defn.navigation = nav
+        defn.pages = pages
+        return defn
+
     if any(n.pageId == "observability" for n in nav):
         return defn
 
