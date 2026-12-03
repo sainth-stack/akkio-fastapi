@@ -1,0 +1,328 @@
+"""Scaffold and bind dashboard pages from an uploaded DataProfile."""
+from __future__ import annotations
+
+import re
+from typing import Any, Dict, List, Optional
+
+from app_builder.services.data_profile import apply_column_types, profile_columns
+from app_builder.services.prompt_source_upload import SOURCE_KEY
+
+
+def _wants_predict(requirement: str) -> bool:
+    return bool(re.search(r"\b(predict|forecast|what.?if)\b", (requirement or ""), re.I))
+
+
+def _count_visual_blocks(pages: List[Dict[str, Any]]) -> int:
+    n = 0
+    for page in pages:
+        if not isinstance(page, dict):
+            continue
+        for block in page.get("blocks") or []:
+            if not isinstance(block, dict):
+                continue
+            if block.get("type") in ("kpiRow", "lineChart", "barChart", "pieChart", "dataTable"):
+                n += 1
+    return n
+
+
+def _kpi_items_for_profile(profile: Dict[str, Any]) -> List[Dict[str, Any]]:
+    items: List[Dict[str, Any]] = []
+    domain = str(profile.get("domain") or "")
+    measures = list(profile.get("measures") or [])
+    currency = next(
+        (c for c in profile.get("columns") or [] if isinstance(c, dict) and c.get("role") == "currency"),
+        None,
+    )
+    rate_cols = [
+        c for c in profile.get("columns") or []
+        if isinstance(c, dict) and c.get("role") == "rate"
+    ]
+
+    items.append({"label": "Records", "valueKey": "total_records", "color": "primary"})
+    if currency:
+        items.append(
+            {
+                "label": f"Total {currency.get('header') or 'spend'}",
+                "valueKey": "total_primary_spend",
+                "color": "success",
+            }
+        )
+    elif measures:
+        m0 = measures[0]
+        hdr = next(
+            (str(c.get("header") or m0) for c in profile.get("columns") or [] if c.get("field") == m0),
+            m0.replace("_", " ").title(),
+        )
+        items.append({"label": f"Total {hdr}", "valueKey": "total_primary_measure", "color": "success"})
+
+    for rc in rate_cols[:2]:
+        field = str(rc.get("field") or "")
+        items.append(
+            {
+                "label": f"Avg {rc.get('header') or field}",
+                "valueKey": f"avg_{field}",
+                "color": "info",
+            }
+        )
+
+    cats = list(profile.get("categories") or [])
+    if domain == "vendor" or any("risk" in str(c).lower() for c in cats):
+        items.append({"label": "High risk count", "valueKey": "high_risk_count", "color": "error"})
+    elif cats:
+        cat_field = cats[0]
+        items.append(
+            {
+                "label": f"{cat_field.replace('_', ' ').title()} groups",
+                "valueKey": "category_group_count",
+                "color": "warning",
+            }
+        )
+
+    return items[:6]
+
+
+def _chart_blocks_for_profile(profile: Dict[str, Any], page_id: str) -> List[Dict[str, Any]]:
+    label = str(profile.get("primaryLabel") or "")
+    category = str(profile.get("primaryCategory") or "")
+    measure = str(profile.get("primaryMeasure") or "")
+    blocks: List[Dict[str, Any]] = []
+    if not measure:
+        return blocks
+
+    domain = str(profile.get("domain") or "")
+    if domain == "vendor" and label:
+        dim = label
+    else:
+        dim = category or label
+    if dim:
+        bar_key = f"chart_{page_id}_by_{dim}"
+        blocks.append(
+            {
+                "type": "barChart",
+                "title": f"{measure.replace('_', ' ').title()} by {dim.replace('_', ' ')}",
+                "dataKey": bar_key,
+                "xAxisKey": dim,
+                "series": [{"dataKey": measure, "name": measure.replace("_", " ").title()}],
+            }
+        )
+        if category and category != dim:
+            pie_key = f"chart_{page_id}_pie_{category}"
+            blocks.append(
+                {
+                    "type": "pieChart",
+                    "title": f"Distribution by {category.replace('_', ' ')}",
+                    "dataKey": pie_key,
+                    "categoryKey": category,
+                    "valueKey": measure,
+                }
+            )
+        elif category:
+            pie_key = f"chart_{page_id}_pie_{category}"
+            blocks.append(
+                {
+                    "type": "pieChart",
+                    "title": f"Count by {category.replace('_', ' ')}",
+                    "dataKey": pie_key,
+                    "categoryKey": category,
+                    "valueKey": "_count",
+                }
+            )
+    return blocks
+
+
+def _default_navigation(include_predict: bool) -> List[Dict[str, Any]]:
+    nav = [
+        {"label": "Dashboard", "path": "/", "icon": "Dashboard", "pageId": "dashboard"},
+        {"label": "Data", "path": "/data", "icon": "TableChart", "pageId": "data"},
+        {"label": "Analytics", "path": "/analytics", "icon": "Insights", "pageId": "analytics"},
+    ]
+    if include_predict:
+        nav.append({"label": "Predict", "path": "/predict", "icon": "TrendingUp", "pageId": "predict"})
+    return nav
+
+
+def _scaffold_pages(
+    profile: Dict[str, Any],
+    column_defs: List[Dict[str, Any]],
+    requirement: str,
+) -> tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    include_predict = _wants_predict(requirement) or len(profile.get("measures") or []) >= 2
+    nav = _default_navigation(include_predict)
+    kpi_items = _kpi_items_for_profile(profile)
+    dash_charts = _chart_blocks_for_profile(profile, "dashboard")[:2]
+    analytics_charts = _chart_blocks_for_profile(profile, "analytics")
+
+    pages: List[Dict[str, Any]] = [
+        {
+            "id": "dashboard",
+            "title": "Dashboard",
+            "subtitle": "KPIs and breakdowns from your upload",
+            "blocks": [
+                {"type": "kpiRow", "dataKey": "kpis_dashboard", "items": kpi_items},
+                *dash_charts,
+            ],
+        },
+        {
+            "id": "data",
+            "title": "Data",
+            "subtitle": "Uploaded rows",
+            "blocks": [
+                {
+                    "type": "dataTable",
+                    "title": "Source data",
+                    "dataKey": SOURCE_KEY,
+                    "columns": column_defs,
+                    "searchable": True,
+                }
+            ],
+        },
+        {
+            "id": "analytics",
+            "title": "Analytics",
+            "subtitle": "Aggregates from source",
+            "blocks": analytics_charts
+            or [
+                {
+                    "type": "barChart",
+                    "title": "Top values",
+                    "dataKey": "chart_analytics_top",
+                    "xAxisKey": profile.get("primaryLabel") or "name",
+                    "series": [
+                        {
+                            "dataKey": profile.get("primaryMeasure") or "value",
+                            "name": "Value",
+                        }
+                    ],
+                }
+            ],
+        },
+    ]
+    if include_predict:
+        pages.append(
+            {
+                "id": "predict",
+                "title": "Predict",
+                "subtitle": "What-if scenarios on numeric columns",
+                "blocks": [{"type": "text", "content": "", "hidden": True}],
+            }
+        )
+    return pages, nav
+
+
+def _ensure_nav_and_secondary_pages(
+    defn: Dict[str, Any],
+    profile: Dict[str, Any],
+    column_defs: List[Dict[str, Any]],
+    requirement: str,
+) -> Dict[str, Any]:
+    out = dict(defn)
+    nav = list(out.get("navigation") or [])
+    if not nav and out.get("pages"):
+        out["navigation"] = [
+            {
+                "label": str(p.get("title") or p.get("id") or "Page"),
+                "path": "/" if i == 0 else f"/{p.get('id')}",
+                "icon": "Dashboard" if i == 0 else "TableChart",
+                "pageId": str(p.get("id") or f"page_{i}"),
+            }
+            for i, p in enumerate(out.get("pages") or [])
+            if isinstance(p, dict)
+        ]
+    return out
+
+
+def _patch_dashboard(defn: Dict[str, Any], profile: Dict[str, Any]) -> Dict[str, Any]:
+    pages = list(defn.get("pages") or [])
+    kpi_items = _kpi_items_for_profile(profile)
+    new_pages = []
+    for page in pages:
+        if not isinstance(page, dict) or str(page.get("id") or "") != "dashboard":
+            new_pages.append(page)
+            continue
+        blocks = list(page.get("blocks") or [])
+        has_kpi = any(isinstance(b, dict) and b.get("type") == "kpiRow" for b in blocks)
+        has_chart = any(
+            isinstance(b, dict) and b.get("type") in ("lineChart", "barChart", "pieChart") for b in blocks
+        )
+        if not has_kpi:
+            insert_at = 0
+            if blocks and isinstance(blocks[0], dict) and blocks[0].get("type") == "dataTable":
+                insert_at = 1
+            blocks.insert(
+                insert_at,
+                {"type": "kpiRow", "dataKey": "kpis_dashboard", "items": kpi_items},
+            )
+        else:
+            for i, block in enumerate(blocks):
+                if isinstance(block, dict) and block.get("type") == "kpiRow":
+                    blocks[i] = {**block, "dataKey": "kpis_dashboard", "items": kpi_items}
+        if not has_chart:
+            blocks.extend(_chart_blocks_for_profile(profile, "dashboard")[:2])
+        new_pages.append({**page, "blocks": blocks})
+    out = dict(defn)
+    out["pages"] = new_pages
+    return out
+
+
+def apply_upload_driven_app(
+    defn: Dict[str, Any],
+    *,
+    rows: List[Dict[str, Any]],
+    column_defs: List[Dict[str, Any]],
+    requirement: str = "",
+) -> Dict[str, Any]:
+    """Attach dataProfile and ensure pages/KPIs/charts map to uploaded columns."""
+    if not rows or not column_defs:
+        return defn
+
+    profile = profile_columns(rows, column_defs)
+    typed_cols = apply_column_types(column_defs, profile)
+    out = dict(defn)
+    meta = dict(out.get("meta") or {})
+    meta["dataProfile"] = profile
+    meta["dataModel"] = "upload_profile_v1"
+    meta.setdefault("dataTruth", meta.get("dataSource") or "upload")
+
+    caps = list(meta.get("capabilities") or [])
+    if _wants_predict(requirement) or len(profile.get("measures") or []) >= 2:
+        for c in ("predict", "rag_chat", "rag_export"):
+            if c not in caps:
+                caps.append(c)
+        meta["capabilities"] = caps
+
+    meta["sourceDatasets"] = [
+        {
+            "id": "uploaded_template",
+            "dataKey": SOURCE_KEY,
+            "title": meta.get("uploadedFile") or "Uploaded data",
+            "columns": typed_cols,
+        }
+    ]
+    out["meta"] = meta
+
+    pages = out.get("pages") or []
+    if not pages:
+        scaffolded_pages, nav = _scaffold_pages(profile, typed_cols, requirement)
+        out["pages"] = scaffolded_pages
+        out["navigation"] = nav
+    else:
+        out = _patch_dashboard(out, profile)
+        out = _ensure_nav_and_secondary_pages(out, profile, typed_cols, requirement)
+        if _wants_predict(requirement):
+            nav = list(out.get("navigation") or [])
+            if not any(str(n.get("pageId")) == "predict" for n in nav if isinstance(n, dict)):
+                nav.append({"label": "Predict", "path": "/predict", "icon": "TrendingUp", "pageId": "predict"})
+                out["navigation"] = nav
+                pages = list(out.get("pages") or [])
+                if not any(str(p.get("id")) == "predict" for p in pages if isinstance(p, dict)):
+                    pages.append(
+                        {
+                            "id": "predict",
+                            "title": "Predict",
+                            "subtitle": "What-if scenarios",
+                            "blocks": [{"type": "text", "content": "", "hidden": True}],
+                        }
+                    )
+                out["pages"] = pages
+
+    return out

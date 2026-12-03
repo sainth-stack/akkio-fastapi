@@ -239,12 +239,46 @@ def merge_upload_bytes(
             dk = _match_source_key(defn, hint)
             ds = _source_dataset_by_key(defn, dk or hint)
         if not ds:
+            from app_builder.services.prompt_source_upload import SOURCE_KEY
+
+            sources = get_source_datasets(defn)
+            single_upload = len(sources) == 1 and str(sources[0].get("dataKey") or "") == SOURCE_KEY
+            if single_upload:
+                ds = sources[0]
+            elif len(sources) == 1:
+                ds = sources[0]
+        if not ds:
             raise ValueError(
                 "CSV must target a source dataset — use the downloaded template or name the file like maintenance_events.csv."
             )
-        bag[str(ds["dataKey"])] = _rows_for_source(defn, ds, rows)
+        mapped = rows
+        cols = ds.get("columns") or []
+        if cols:
+            mapped = _rows_for_source(defn, ds, rows)
+        elif rows and isinstance(rows[0], dict):
+            mapped = rows
+        bag[str(ds["dataKey"])] = mapped
         summary["updatedKeys"] = [str(ds["dataKey"])]
         summary["rowCount"] = len(bag[str(ds["dataKey"])])
+        defn["data"] = bag
+        try:
+            from app_builder.services.prompt_source_upload import SOURCE_KEY
+            from app_builder.services.upload_driven_app import apply_upload_driven_app
+
+            if str(ds["dataKey"]) == SOURCE_KEY:
+                req = str((defn.get("meta") or {}).get("requirement") or "")
+                cols = ds.get("columns") or []
+                defn = apply_upload_driven_app(
+                    defn,
+                    rows=mapped,
+                    column_defs=cols,
+                    requirement=req,
+                )
+                bag = dict(defn.get("data") or {})
+                bag[str(ds["dataKey"])] = mapped
+                defn["data"] = bag
+        except Exception:
+            pass
         return _finish()
 
     raise ValueError("Unsupported file type. Use .csv, .json, or .xlsx from the template.")

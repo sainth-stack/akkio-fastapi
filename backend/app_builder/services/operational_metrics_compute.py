@@ -239,6 +239,70 @@ def _compute_kpi_value(label: str, value_key: str, rows: List[Dict[str, Any]]) -
     if "order" in lab and "total" not in lab:
         return _fmt_count(len(rows))
 
+    if value_key == "total_records" or (_slug(label) == "records" and value_key in ("total_records", "record_count")):
+        return _fmt_count(len(rows))
+
+    if value_key in ("total_primary_spend", "total_primary_measure", "total_spend"):
+        for field in (
+            "spend",
+            "annual_spend_inr_lakh",
+            "order_value",
+            "order_total",
+            "amount",
+            "revenue",
+            "sales_amount",
+        ):
+            if rows and field in rows[0]:
+                total = sum(_num(r.get(field)) or 0 for r in rows)
+                if total:
+                    if total >= 1_000_000:
+                        return f"${total / 1_000_000:.2f}M"
+                    if total >= 100_000:
+                        return f"${total / 1_000:.0f}K"
+                    return f"${total:,.0f}"
+        return "—"
+
+    if value_key.startswith("avg_"):
+        field = value_key[4:]
+        vals = [_num(r.get(field)) for r in rows]
+        nums = [v for v in vals if v is not None]
+        if nums:
+            return _fmt_pct(sum(nums) / len(nums)) if "pct" in field or "rate" in field else f"{sum(nums) / len(nums):,.1f}"
+        return "—"
+
+    if value_key == "high_risk_count" or ("high" in lab and "risk" in lab):
+        high = 0
+        for r in rows:
+            risk = str(r.get("risk_level") or r.get("risk") or "").lower()
+            if "high" in risk:
+                high += 1
+        return _fmt_count(high)
+
+    if value_key == "category_group_count":
+        for field in ("risk_level", "category", "status", "segment", "region"):
+            if rows and field in rows[0]:
+                groups = {str(r.get(field) or "").strip().lower() for r in rows if str(r.get(field) or "").strip()}
+                return _fmt_count(len(groups))
+        return _fmt_count(len(rows))
+
+    if re.search(r"\bvendor\b|\bsupplier\b", lab) and re.search(r"count|total|active", lab):
+        ids = {str(r.get("vendor_id") or r.get("supplier_id") or r.get("vendor_name") or i) for i, r in enumerate(rows)}
+        return _fmt_count(len(ids))
+
+    if "on.time" in lab or "on_time" in value_key or "delivery" in lab:
+        vals = [_num(r.get("on_time_delivery_pct")) or _num(r.get("on_time_pct")) for r in rows]
+        nums = [v for v in vals if v is not None]
+        if nums:
+            return _fmt_pct(sum(nums) / len(nums))
+
+    if re.search(r"\bspend\b", lab) or value_key in ("total_spend", "vendor_spend"):
+        for field in ("spend", "annual_spend_inr_lakh", "amount", "order_value"):
+            if rows and field in rows[0]:
+                total = sum(_num(r.get(field)) or 0 for r in rows)
+                if total >= 1_000_000:
+                    return f"${total / 1_000_000:.2f}M"
+                return f"${total:,.0f}"
+
     if "ticket" in lab:
         if "open" in lab:
             open_rows = [
@@ -408,7 +472,17 @@ def _best_measure(sample: Dict[str, Any], title: str = "") -> Optional[str]:
     elif re.search(r"conversion|rate|yield|\bpct\b|percent", title_l):
         preferred = ["conversion_rate", "conversion_rate_pct", "rate_pct", "yield_pct", "first_pass_yield_pct"]
     elif re.search(r"sale|revenue|spend|order|amount", title_l):
-        preferred = ["order_value", "order_total", "revenue", "sales", "sales_amount", "amount", "total"]
+        preferred = [
+            "spend",
+            "order_value",
+            "order_total",
+            "revenue",
+            "sales",
+            "sales_amount",
+            "amount",
+            "total",
+            "annual_spend_inr_lakh",
+        ]
     found = _first_row_key(
         sample,
         preferred
@@ -988,7 +1062,11 @@ def recompute_derived_data(defn: Dict[str, Any]) -> Dict[str, Any]:
     out.pop("mock", None)
     out = _ensure_minimum_dashboard_charts(out, rows)
     meta = dict(out.get("meta") or {})
-    meta["dataSource"] = "computed_from_source"
+    truth = str(meta.get("dataTruth") or meta.get("dataSource") or "").lower()
+    if truth in ("upload", "prompt"):
+        meta["dataSource"] = truth
+    else:
+        meta["dataSource"] = "computed_from_source"
     out["meta"] = meta
     return out
 

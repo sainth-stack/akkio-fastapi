@@ -253,6 +253,7 @@ def apply_uploaded_source(
     meta = dict(out.get("meta") or {})
     meta["dataSource"] = str(meta.get("dataSource") or "upload")
     meta.setdefault("dataTruth", "upload")
+    meta.setdefault("appName", "Uploaded data app")
     meta["uploadedFile"] = str(upload.get("filename") or "pasted-table.csv")
     if requirement:
         meta["requirement"] = requirement
@@ -314,9 +315,26 @@ def apply_uploaded_source(
     out["pages"] = pages
 
     try:
+        from app_builder.services.upload_driven_app import apply_upload_driven_app
+
+        out = apply_upload_driven_app(
+            out,
+            rows=rows,
+            column_defs=column_defs,
+            requirement=requirement,
+        )
+        typed_cols = (out.get("meta") or {}).get("sourceDatasets", [{}])[0].get("columns") or column_defs
+        column_defs = typed_cols
+    except Exception as exc:
+        logger.warning("[prompt_source_upload] upload profile layout skipped: %s", exc)
+
+    try:
         from app_builder.services.operational_metrics_compute import recompute_derived_data
 
         out = recompute_derived_data(out)
+        from app_builder.services.predict_config import attach_predict_config
+
+        out = attach_predict_config(out)
     except Exception as exc:
         logger.warning("[prompt_source_upload] recompute skipped: %s", exc)
         out["data"] = bag
