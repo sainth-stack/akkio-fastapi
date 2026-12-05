@@ -161,7 +161,9 @@ def support_chart_blocks(profile: Dict[str, Any]) -> Tuple[List[Dict[str, Any]],
         if isinstance(col, dict) and "agent" in str(col.get("field") or "").lower():
             agent_f = str(col.get("field") or "")
             break
-    date_f = _field_from_profile(profile, "date", "created_at", "opened_at", "reported_at")
+    date_f = str(profile.get("dateField") or "") or _field_from_profile(
+        profile, "date", "created_at", "opened_at", "reported_at"
+    )
 
     dash: List[Dict[str, Any]] = [
         {

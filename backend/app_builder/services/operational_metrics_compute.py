@@ -1345,6 +1345,13 @@ def apply_source_data_pipeline(
 
 def _repair_definition_pages(defn: Dict[str, Any], *, prd: str = "", requirement: str = "") -> Dict[str, Any]:
     """Rebuild empty page blocks from PRD (hosted apps often ship with dashboard-only blocks)."""
+    meta = defn.get("meta") if isinstance(defn.get("meta"), dict) else {}
+    if str(meta.get("dataModel") or "") == "upload_profile_v1":
+        return defn
+    if str(meta.get("dataTruth") or meta.get("dataSource") or "").lower() in ("upload", "prompt"):
+        profile = meta.get("dataProfile") if isinstance(meta.get("dataProfile"), dict) else {}
+        if profile:
+            return defn
     if _llm_authored_definition(defn):
         return defn
     try:

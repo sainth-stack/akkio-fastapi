@@ -40,6 +40,7 @@ class TestUploadDrivenTickets(unittest.TestCase):
         self.assertEqual(profile.get("blueprint"), "support_tickets")
         self.assertNotIn("asset_tag", profile.get("measures") or [])
         self.assertIn("status", profile.get("categories") or [])
+        self.assertEqual(profile.get("dateField"), "created_at")
 
         piped = apply_source_data_pipeline(
             out, requirement=req, seed_if_empty=False, recompute_from_source=True

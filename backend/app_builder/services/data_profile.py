@@ -57,6 +57,8 @@ def _infer_cell_type(field: str, header: str, values: List[Any]) -> str:
 
 def _role_for_column(field: str, header: str, values: List[Any], *, ticket_table: bool) -> str:
     blob = f"{field} {header}"
+    if ticket_table and re.search(r"warranty|expir", blob, re.I):
+        return "attribute"
     if _DATE_RE.search(blob) or _values_look_like_datetime(values):
         return "date"
     if _ID_RE.search(field) or _ID_RE.search(header):
@@ -160,7 +162,17 @@ def profile_columns(
         categories[0]["field"] if categories else "",
     )
     primary_label = labels[0]["field"] if labels else (identifiers[0]["field"] if identifiers else "")
-    date_field = dates[0]["field"] if dates else ""
+    date_field = ""
+    for pref in ("created_at", "opened_at", "reported_at", "submitted_at", "closed_at", "resolved_at"):
+        for c in dates:
+            if str(c.get("field") or "") == pref:
+                date_field = pref
+                break
+        if date_field:
+            break
+    if not date_field and dates:
+        non_warranty = [c for c in dates if "warranty" not in str(c.get("field") or "").lower()]
+        date_field = (non_warranty[0]["field"] if non_warranty else dates[0]["field"])
 
     return {
         "version": 1,

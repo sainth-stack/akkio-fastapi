@@ -5,10 +5,12 @@ import unittest
 
 class TestUploadDrivenVendor(unittest.TestCase):
     def _load_vendor_csv(self):
-        root = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
-        path = os.path.join(root, "manufacturing_vendor_management.csv")
-        if not os.path.isfile(path):
-            path = os.path.join(root, "..", "manufacturing_vendor_management.csv")
+        root = os.path.dirname(__file__)
+        candidates = [
+            os.path.join(root, "fixtures", "manufacturing_vendor_management.csv"),
+            os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(root))), "manufacturing_vendor_management.csv"),
+        ]
+        path = next((p for p in candidates if os.path.isfile(p)), candidates[0])
         with open(path, newline="", encoding="utf-8") as fh:
             reader = csv.DictReader(fh)
             rows = list(reader)
