@@ -1,0 +1,11 @@
+vendor_id,vendor_name,spend,on_time_delivery_pct,defect_rate_pct,risk_level
+VND-1001,Apex Steel Components,4850000,96.8,1.2,Low
+VND-1002,Prime Industrial Plastics,3275000,91.4,2.8,Medium
+VND-1003,Metro Electrical Systems,6120000,98.2,0.6,Low
+VND-1004,Global Fasteners Ltd,2180000,84.7,4.9,High
+VND-1005,Precision Bearings Co,3950000,93.6,1.8,Medium
+VND-1006,Nova Packaging Solutions,1740000,97.1,0.9,Low
+VND-1007,Titan Industrial Chemicals,5380000,88.3,3.7,High
+VND-1008,Vertex Machine Tools,4460000,95.2,1.4,Low
+VND-1009,Reliable Rubber Products,2630000,89.6,3.1,Medium
+VND-1010,Summit Logistics Materials,1890000,82.9,5.6,High

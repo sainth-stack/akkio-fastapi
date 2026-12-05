@@ -301,7 +301,8 @@ def apply_upload_driven_app(
     meta.setdefault("dataTruth", meta.get("dataSource") or "upload")
 
     if is_support_ticket_profile(profile):
-        meta["domain"] = "support"
+        if str(meta.get("domain") or "").lower() not in ("manufacturing", "retail"):
+            meta["domain"] = "others"
     caps = list(meta.get("capabilities") or [])
     caps = [c for c in caps if c != "sap_similar_tickets"]
     if _wants_predict(requirement) or len(profile.get("measures") or []) >= 2 or is_support_ticket_profile(profile):

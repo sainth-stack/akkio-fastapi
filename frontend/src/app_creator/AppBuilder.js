@@ -251,7 +251,7 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
                 { role: 'user', content: text },
                 {
                     role: 'ai',
-                    content: 'Please select an App domain in the sidebar (Manufacturing, IT / Service Desk, Retail, or Business data), then send your requirement again.\n',
+                    content: 'Please select an App domain in the sidebar (Manufacturing, Retail, or Others), then send your requirement again.\n',
                 },
             ]);
             return;

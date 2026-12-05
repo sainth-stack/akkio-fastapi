@@ -72,7 +72,7 @@ class TestUploadPipelineE2E(unittest.TestCase):
         upload = {"filename": "tickets.xlsx", "columns": columns, "rows": rows}
         req = "IT helpdesk uploaded file no SAP"
         out = apply_uploaded_source(
-            {"meta": {"appName": "Desk", "domain": "support"}, "pages": [], "navigation": [], "data": {}},
+            {"meta": {"appName": "Desk", "domain": "others"}, "pages": [], "navigation": [], "data": {}},
             upload,
             requirement=req,
         )

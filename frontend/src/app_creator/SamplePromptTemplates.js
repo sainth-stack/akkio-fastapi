@@ -2,9 +2,9 @@ import React from 'react';
 import ChatSidebarSection from './ChatSidebarSection';
 import {
     AGENTIC_DOMAIN_SAP,
-    AGENTIC_DOMAIN_SUPPORT,
-    AGENTIC_DOMAIN_GENERAL,
+    AGENTIC_DOMAIN_OTHERS,
     AGENTIC_DOMAIN_MANUFACTURING,
+    AGENTIC_DOMAIN_RETAIL,
 } from './agenticDomains';
 import {
     SAMPLE_PROMPT_TEMPLATES,
@@ -18,14 +18,14 @@ function templatesForDomain(selectedDomain) {
     if (selectedDomain === AGENTIC_DOMAIN_SAP) {
         return sapTemplatesForDomain(AGENTIC_DOMAIN_SAP);
     }
-    if (selectedDomain === AGENTIC_DOMAIN_SUPPORT) {
-        return SUPPORT_PROMPT_TEMPLATES;
-    }
-    if (selectedDomain === AGENTIC_DOMAIN_GENERAL) {
-        return [GENERAL_UPLOAD_PROMPT, ...SAMPLE_PROMPT_TEMPLATES.slice(0, 1)];
+    if (selectedDomain === AGENTIC_DOMAIN_OTHERS) {
+        return [...SUPPORT_PROMPT_TEMPLATES, GENERAL_UPLOAD_PROMPT];
     }
     if (selectedDomain === AGENTIC_DOMAIN_MANUFACTURING) {
         return SAMPLE_PROMPT_TEMPLATES;
+    }
+    if (selectedDomain === AGENTIC_DOMAIN_RETAIL) {
+        return SAMPLE_PROMPT_TEMPLATES.slice(0, 1);
     }
     return SAMPLE_PROMPT_TEMPLATES;
 }

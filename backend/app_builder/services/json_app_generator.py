@@ -271,7 +271,7 @@ async def run_json_app_codegen(
 
     source_upload = merged_plan.get("source_upload") if isinstance(merged_plan.get("source_upload"), dict) else {}
     has_user_upload = bool(source_upload.get("rows"))
-    if selected_domain in ("support", "general") or has_user_upload:
+    if selected_domain in ("support", "general", "others") or has_user_upload:
         is_sap = False
     else:
         is_sap = selected_domain == "sap" or wants_sap_similar_tickets(prd_text, requirement)

@@ -2,10 +2,9 @@
 
 export const AGENTIC_DOMAIN_RETAIL = 'retail';
 export const AGENTIC_DOMAIN_MANUFACTURING = 'manufacturing';
-export const AGENTIC_DOMAIN_SUPPORT = 'support';
-export const AGENTIC_DOMAIN_GENERAL = 'general';
+export const AGENTIC_DOMAIN_OTHERS = 'others';
 
-/** @deprecated Legacy SAP similarity apps only — not offered for new builds. */
+/** @deprecated Legacy SAP similarity apps only — not in the domain dropdown. */
 export const AGENTIC_DOMAIN_SAP = 'sap';
 
 export const AGENTIC_DOMAINS = [
@@ -15,19 +14,14 @@ export const AGENTIC_DOMAINS = [
         description: 'Production, vendors, materials, quality, plant KPIs (upload CSV/Excel)',
     },
     {
-        id: AGENTIC_DOMAIN_SUPPORT,
-        label: 'IT / Service Desk',
-        description: 'Helpdesk tickets, status, priority, agents, volume trends from your file',
-    },
-    {
         id: AGENTIC_DOMAIN_RETAIL,
-        label: 'Retail (E-Commerce)',
-        description: 'Online store, catalog, cart, orders, customers',
+        label: 'Retail',
+        description: 'E-commerce, catalog, orders, customers',
     },
     {
-        id: AGENTIC_DOMAIN_GENERAL,
-        label: 'Business data (upload)',
-        description: 'Any tabular CSV/Excel — auto KPIs, charts, and analytics',
+        id: AGENTIC_DOMAIN_OTHERS,
+        label: 'Others',
+        description: 'Any other data — IT tickets, customers, finance, upload CSV/Excel',
     },
 ];
 
