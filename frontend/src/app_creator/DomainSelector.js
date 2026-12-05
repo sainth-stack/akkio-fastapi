@@ -16,7 +16,7 @@ const DomainSelector = ({ value, onChange, disabled, required }) => {
             className="domain-selector-section"
         >
             <p className="domain-selector-hint">
-                SAP uses two prompts: Step 1 (dashboard) then Generate Code; Step 2 (RAG) in chat after build.
+                Upload a CSV or Excel in chat — your rows power every table, KPI, and chart. Pick the closest domain.
             </p>
             <select
                 className="domain-selector-select"

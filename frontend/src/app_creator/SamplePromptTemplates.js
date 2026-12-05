@@ -1,15 +1,37 @@
 import React from 'react';
 import ChatSidebarSection from './ChatSidebarSection';
-import { AGENTIC_DOMAIN_SAP } from './agenticDomains';
-import { SAMPLE_PROMPT_TEMPLATES } from './utils/samplePromptTemplates';
+import {
+    AGENTIC_DOMAIN_SAP,
+    AGENTIC_DOMAIN_SUPPORT,
+    AGENTIC_DOMAIN_GENERAL,
+    AGENTIC_DOMAIN_MANUFACTURING,
+} from './agenticDomains';
+import {
+    SAMPLE_PROMPT_TEMPLATES,
+    SUPPORT_PROMPT_TEMPLATES,
+    GENERAL_UPLOAD_PROMPT,
+} from './utils/samplePromptTemplates';
 import { sapTemplatesForDomain } from './utils/sapPromptTemplates';
 import './SamplePromptTemplates.css';
 
+function templatesForDomain(selectedDomain) {
+    if (selectedDomain === AGENTIC_DOMAIN_SAP) {
+        return sapTemplatesForDomain(AGENTIC_DOMAIN_SAP);
+    }
+    if (selectedDomain === AGENTIC_DOMAIN_SUPPORT) {
+        return SUPPORT_PROMPT_TEMPLATES;
+    }
+    if (selectedDomain === AGENTIC_DOMAIN_GENERAL) {
+        return [GENERAL_UPLOAD_PROMPT, ...SAMPLE_PROMPT_TEMPLATES.slice(0, 1)];
+    }
+    if (selectedDomain === AGENTIC_DOMAIN_MANUFACTURING) {
+        return SAMPLE_PROMPT_TEMPLATES;
+    }
+    return SAMPLE_PROMPT_TEMPLATES;
+}
+
 export default function SamplePromptTemplates({ onSelect, disabled, selectedDomain }) {
-    const templates =
-        selectedDomain === AGENTIC_DOMAIN_SAP
-            ? sapTemplatesForDomain(AGENTIC_DOMAIN_SAP)
-            : SAMPLE_PROMPT_TEMPLATES;
+    const templates = templatesForDomain(selectedDomain);
     const count = templates.length;
 
     return (
@@ -19,9 +41,7 @@ export default function SamplePromptTemplates({ onSelect, disabled, selectedDoma
             defaultOpen={false}
         >
             <p className="sample-prompt-templates__hint">
-                {selectedDomain === AGENTIC_DOMAIN_SAP
-                    ? 'SAP: use Step 1 before Generate Code, then Step 2 in chat after the app is built.'
-                    : 'Read the sample below, then use it in the chat input.'}
+                Attach your CSV or Excel in chat, then click Use — or paste the sample and upload your file.
             </p>
             <div className="sample-prompt-templates__list">
                 {templates.map((t) => (

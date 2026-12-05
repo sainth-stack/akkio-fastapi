@@ -6,6 +6,11 @@ from typing import Any, Dict, List, Optional
 
 from app_builder.services.data_profile import apply_column_types, profile_columns
 from app_builder.services.prompt_source_upload import SOURCE_KEY
+from app_builder.services.ticket_analytics import (
+    is_support_ticket_profile,
+    support_chart_blocks,
+    support_kpi_items,
+)
 
 
 def _wants_predict(requirement: str) -> bool:
@@ -26,6 +31,8 @@ def _count_visual_blocks(pages: List[Dict[str, Any]]) -> int:
 
 
 def _kpi_items_for_profile(profile: Dict[str, Any]) -> List[Dict[str, Any]]:
+    if is_support_ticket_profile(profile):
+        return support_kpi_items()
     items: List[Dict[str, Any]] = []
     domain = str(profile.get("domain") or "")
     measures = list(profile.get("measures") or [])
@@ -82,6 +89,9 @@ def _kpi_items_for_profile(profile: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 def _chart_blocks_for_profile(profile: Dict[str, Any], page_id: str) -> List[Dict[str, Any]]:
+    if is_support_ticket_profile(profile):
+        dash, analytics = support_chart_blocks(profile)
+        return dash if page_id == "dashboard" else analytics
     label = str(profile.get("primaryLabel") or "")
     category = str(profile.get("primaryCategory") or "")
     measure = str(profile.get("primaryMeasure") or "")
@@ -146,11 +156,18 @@ def _scaffold_pages(
     column_defs: List[Dict[str, Any]],
     requirement: str,
 ) -> tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
-    include_predict = _wants_predict(requirement) or len(profile.get("measures") or []) >= 2
+    include_predict = (
+        _wants_predict(requirement)
+        or len(profile.get("measures") or []) >= 2
+        or is_support_ticket_profile(profile)
+    )
     nav = _default_navigation(include_predict)
     kpi_items = _kpi_items_for_profile(profile)
-    dash_charts = _chart_blocks_for_profile(profile, "dashboard")[:2]
-    analytics_charts = _chart_blocks_for_profile(profile, "analytics")
+    if is_support_ticket_profile(profile):
+        dash_charts, analytics_charts = support_chart_blocks(profile)
+    else:
+        dash_charts = _chart_blocks_for_profile(profile, "dashboard")[:2]
+        analytics_charts = _chart_blocks_for_profile(profile, "analytics")
 
     pages: List[Dict[str, Any]] = [
         {
@@ -283,8 +300,11 @@ def apply_upload_driven_app(
     meta["dataModel"] = "upload_profile_v1"
     meta.setdefault("dataTruth", meta.get("dataSource") or "upload")
 
+    if is_support_ticket_profile(profile):
+        meta["domain"] = "support"
     caps = list(meta.get("capabilities") or [])
-    if _wants_predict(requirement) or len(profile.get("measures") or []) >= 2:
+    caps = [c for c in caps if c != "sap_similar_tickets"]
+    if _wants_predict(requirement) or len(profile.get("measures") or []) >= 2 or is_support_ticket_profile(profile):
         for c in ("predict", "rag_chat", "rag_export"):
             if c not in caps:
                 caps.append(c)

@@ -242,13 +242,32 @@ def _expand_ticket_description(row: Dict[str, Any], *, group_key: str) -> str:
 
 def wants_sap_similar_tickets(prd: str, requirement: str) -> bool:
     blob = f"{prd}\n{requirement}".lower()
+    if re.search(r"\bno\s+sap\b", blob):
+        return False
+    if re.search(r"helpdesk|service desk|uploaded (file|excel|csv|data)|it service", blob):
+        return False
     return bool(
         re.search(
-            r"\b(sap\b.*\b(similar|ticket|incident|similarity)|similarity tickets?|"
-            r"similar ticket|find similar|service ticket|sap service|mm\b.*\bsd\b.*\bticket)",
+            r"\b(sap\b.*\b(similar|similarity)|similarity tickets?|"
+            r"similar ticket|find similar|sap community)",
             blob,
         )
     )
+
+
+def _uploaded_helpdesk_data(defn: Dict[str, Any]) -> bool:
+    meta = defn.get("meta") if isinstance(defn.get("meta"), dict) else {}
+    if str(meta.get("dataTruth") or "").lower() in ("upload", "prompt"):
+        profile = meta.get("dataProfile") if isinstance(meta.get("dataProfile"), dict) else {}
+        if profile.get("blueprint") == "support_tickets" or profile.get("domain") == "support":
+            return True
+    bag = defn.get("data") if isinstance(defn.get("data"), dict) else {}
+    rows = bag.get("source_uploaded_template")
+    if isinstance(rows, list) and rows and isinstance(rows[0], dict):
+        keys = {str(k).lower() for k in rows[0].keys()}
+        if "ticket_id" in keys and "status" in keys and "source_sap_tickets" not in bag:
+            return True
+    return False
 
 
 _OPERATIONAL_DATASET_KEYS = frozenset(
@@ -485,6 +504,8 @@ def should_seed_sap_tickets(
     defn: Dict[str, Any], *, prd: str = "", requirement: str = ""
 ) -> bool:
     """Only seed SAP ticket rows for real Similarity Tickets apps — never generic manufacturing."""
+    if _uploaded_helpdesk_data(defn):
+        return False
     if is_sap_similarity_app(defn):
         return True
     return wants_sap_similar_tickets(prd, requirement)

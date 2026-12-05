@@ -531,6 +531,8 @@ def _metric_from_title(title: str, sample: Dict[str, Any]) -> Optional[str]:
         return _first_row_key(sample, ["mtbf_hours", "mtbf"])
     if re.search(r"downtime", title_l):
         return _first_row_key(sample, ["downtime_hours", "downtime"])
+    if re.search(r"ticket|volume trend|helpdesk|incident", title_l):
+        return _COUNT_METRIC
     if re.search(r"event|work order|maintenance", title_l) and not re.search(r"sale|lead|revenue|order", title_l):
         return _COUNT_METRIC
     return _best_measure(sample, title)
@@ -612,6 +614,8 @@ def _series_source_map(block: Dict[str, Any], sample: Dict[str, Any]) -> Dict[st
         elif re.search(r"\bmttr\b", blob):
             src = _first_row_key(sample, ["mttr_hours", "mttr"])
         elif sk in ("work_order_id", "work_orders") or re.search(r"work\s*order", name):
+            src = _COUNT_METRIC
+        elif sk in ("ticket_count", "tickets") or "ticket" in name:
             src = _COUNT_METRIC
         elif sk in (_BENCHMARK_METRIC, "benchmark") or "benchmark" in name:
             src = _BENCHMARK_METRIC
@@ -946,6 +950,25 @@ def recompute_derived_data(defn: Dict[str, Any]) -> Dict[str, Any]:
 
     out = _seed_source_rows_in_bag(defn)
     bag = dict(out.get("data") or out.get("mock") or {})
+    meta_prof = out.get("meta") if isinstance(out.get("meta"), dict) else {}
+    profile = meta_prof.get("dataProfile") if isinstance(meta_prof.get("dataProfile"), dict) else {}
+    _, rows_early = _primary_source_rows(out)
+    if rows_early and profile:
+        from app_builder.services.ticket_analytics import apply_support_derived_data, is_support_ticket_profile
+
+        if is_support_ticket_profile(profile):
+            out = apply_support_derived_data(out, rows_early, profile)
+            bag = dict(out.get("data") or {})
+            meta_prof = dict(out.get("meta") or {})
+            truth = str(meta_prof.get("dataTruth") or meta_prof.get("dataSource") or "").lower()
+            if truth in ("upload", "prompt"):
+                meta_prof["dataSource"] = truth
+            else:
+                meta_prof["dataSource"] = "computed_from_source"
+            out["meta"] = meta_prof
+            out["data"] = bag
+            out.pop("mock", None)
+            return out
     uploaded = str((out.get("meta") or {}).get("dataSource") or "") == "upload"
     if not uploaded:
         for key, val in list(bag.items()):

@@ -11,18 +11,35 @@ def _slug(s: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", (s or "").lower()).strip("_")
 
 
-_ID_RE = re.compile(r"^(?:.*_)?id$|^id$|_id$|_number$|_no$|^sku$", re.I)
-_DATE_RE = re.compile(r"date|_at$|timestamp|occurred|ordered|created|updated", re.I)
-_MEASURE_RE = re.compile(
-    r"spend|amount|revenue|sales|total|value|qty|quantity|count|units|price|cost|"
-    r"defect|yield|rate|pct|percent|score|rating|hours|downtime|mtbf|mttr|oee|lead_time",
-    re.I,
+_ID_RE = re.compile(r"^(?:.*_)?id$|^id$|_id$|_number$|_no$|^sku$|^tag$", re.I)
+_DATE_RE = re.compile(r"date|_at$|timestamp|occurred|ordered|created|updated|warranty|posted", re.I)
+_CATEGORY_RE = re.compile(
+    r"risk|status|priority|category|segment|type|level|stage|region|warehouse|component", re.I
 )
-_CATEGORY_RE = re.compile(r"risk|status|priority|category|segment|type|level|stage|region|warehouse", re.I)
-_LABEL_RE = re.compile(r"name|title|description|vendor|customer|product|supplier|label", re.I)
+_LABEL_RE = re.compile(r"name|title|description|vendor|customer|product|supplier|label|note", re.I)
+_ATTRIBUTE_RE = re.compile(
+    r"asset|tag|model|laptop|device|serial|warranty|email|phone|agent$|assigned", re.I
+)
+_TICKET_SCHEMA_RE = re.compile(r"ticket_id|case_id|incident_id|requester|assigned_agent", re.I)
 
 
-def _infer_cell_type(values: List[Any]) -> str:
+def _values_look_like_datetime(values: List[Any]) -> bool:
+    hits = 0
+    seen = 0
+    for v in values[:32]:
+        if v in (None, ""):
+            continue
+        seen += 1
+        text = str(v).strip()
+        if re.match(r"20\d{2}-\d{2}", text) or re.match(r"\d{1,2}/\d{1,2}/20\d{2}", text):
+            hits += 1
+    return seen > 0 and hits >= max(1, int(seen * 0.6))
+
+
+def _infer_cell_type(field: str, header: str, values: List[Any]) -> str:
+    blob = f"{field} {header}"
+    if _DATE_RE.search(blob) or _values_look_like_datetime(values):
+        return "datetime"
     numeric = 0
     seen = 0
     for v in values[:48]:
@@ -31,27 +48,29 @@ def _infer_cell_type(values: List[Any]) -> str:
         seen += 1
         if isinstance(v, (int, float)) and not isinstance(v, bool):
             numeric += 1
-        elif _num(v) is not None:
+        elif _num(v) is not None and not _values_look_like_datetime([v]):
             numeric += 1
-        elif isinstance(v, str) and re.match(r"20\d{2}-\d{2}", v.strip()):
-            return "datetime"
     if seen and numeric >= max(1, int(seen * 0.7)):
         return "number"
     return "string"
 
 
-def _role_for_column(field: str, header: str, values: List[Any]) -> str:
+def _role_for_column(field: str, header: str, values: List[Any], *, ticket_table: bool) -> str:
     blob = f"{field} {header}"
-    if _DATE_RE.search(blob):
+    if _DATE_RE.search(blob) or _values_look_like_datetime(values):
         return "date"
     if _ID_RE.search(field) or _ID_RE.search(header):
         return "identifier"
-    ctype = _infer_cell_type(values)
+    if ticket_table and _ATTRIBUTE_RE.search(blob):
+        return "attribute"
+    ctype = _infer_cell_type(field, header, values)
     if _CATEGORY_RE.search(blob) and ctype == "string":
         return "category"
     if _LABEL_RE.search(blob) and ctype == "string":
         return "label"
     if ctype == "number":
+        if ticket_table:
+            return "attribute"
         if re.search(r"pct|percent|rate|yield|oee", blob, re.I):
             return "rate"
         if re.search(r"spend|amount|revenue|price|cost|value", blob, re.I):
@@ -59,10 +78,18 @@ def _role_for_column(field: str, header: str, values: List[Any]) -> str:
         return "measure"
     if ctype == "string":
         uniq = {str(v).strip().lower() for v in values[:64] if str(v).strip()}
-        if 2 <= len(uniq) <= 12:
+        if 2 <= len(uniq) <= 16:
             return "category"
         return "label"
     return "text"
+
+
+def _detect_ticket_table(fields_blob: str, columns: List[Dict[str, Any]]) -> bool:
+    if _TICKET_SCHEMA_RE.search(fields_blob):
+        return True
+    has_status = any(c.get("role") == "category" and "status" in str(c.get("field") or "") for c in columns)
+    has_ticket = any("ticket" in str(c.get("field") or "").lower() for c in columns)
+    return has_ticket and has_status
 
 
 def profile_columns(
@@ -70,6 +97,11 @@ def profile_columns(
     column_defs: List[Dict[str, Any]],
 ) -> Dict[str, Any]:
     """Build a DataProfile stored on meta.dataProfile."""
+    fields_blob_pre = " ".join(
+        str(col.get("field") or col.get("header") or "") for col in column_defs if isinstance(col, dict)
+    )
+    likely_ticket = bool(_TICKET_SCHEMA_RE.search(fields_blob_pre))
+
     columns: List[Dict[str, Any]] = []
     for col in column_defs:
         if not isinstance(col, dict):
@@ -79,16 +111,19 @@ def profile_columns(
         if not field:
             continue
         values = [r.get(field) for r in rows if isinstance(r, dict)]
-        role = _role_for_column(field, header, values)
-        ctype = _infer_cell_type(values)
+        role = _role_for_column(field, header, values, ticket_table=likely_ticket)
+        ctype = _infer_cell_type(field, header, values)
         columns.append(
             {
                 "field": field,
                 "header": header,
-                "type": ctype,
+                "type": "datetime" if role == "date" else ctype,
                 "role": role,
             }
         )
+
+    fields_blob = " ".join(c["field"] for c in columns)
+    ticket_table = _detect_ticket_table(fields_blob, columns)
 
     measures = [c for c in columns if c["role"] in ("measure", "currency", "rate")]
     categories = [c for c in columns if c["role"] == "category"]
@@ -97,17 +132,18 @@ def profile_columns(
     dates = [c for c in columns if c["role"] == "date"]
 
     blueprint = "explorer"
-    if dates and measures:
+    if ticket_table:
+        blueprint = "support_tickets"
+    elif dates and measures:
         blueprint = "timeseries"
     elif measures and (labels or categories or identifiers):
         blueprint = "scorecard"
 
     domain = "generic"
-    fields_blob = " ".join(c["field"] for c in columns)
-    if re.search(r"vendor|supplier", fields_blob, re.I):
-        domain = "vendor"
-    elif re.search(r"ticket|case_id|priority", fields_blob, re.I):
+    if ticket_table or re.search(r"ticket|case_id|helpdesk|incident", fields_blob, re.I):
         domain = "support"
+    elif re.search(r"vendor|supplier", fields_blob, re.I):
+        domain = "vendor"
     elif re.search(r"sku|inventory|warehouse|reorder", fields_blob, re.I):
         domain = "inventory"
     elif re.search(r"po_|purchase|requisition", fields_blob, re.I):
@@ -115,9 +151,16 @@ def profile_columns(
     elif re.search(r"customer|churn", fields_blob, re.I):
         domain = "customer"
 
+    if blueprint == "support_tickets":
+        measures = []
+
     primary_measure = measures[0]["field"] if measures else ""
-    primary_category = categories[0]["field"] if categories else ""
+    primary_category = next(
+        (c["field"] for c in columns if c["field"] in ("status", "priority", "category") and c["role"] == "category"),
+        categories[0]["field"] if categories else "",
+    )
     primary_label = labels[0]["field"] if labels else (identifiers[0]["field"] if identifiers else "")
+    date_field = dates[0]["field"] if dates else ""
 
     return {
         "version": 1,
@@ -128,6 +171,7 @@ def profile_columns(
         "primaryMeasure": primary_measure,
         "primaryCategory": primary_category,
         "primaryLabel": primary_label,
+        "dateField": date_field,
         "measures": [c["field"] for c in measures],
         "categories": [c["field"] for c in categories],
     }

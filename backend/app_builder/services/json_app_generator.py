@@ -269,7 +269,12 @@ async def run_json_app_codegen(
     selected_domain = str(blueprint.get("selected_domain") or blueprint.get("domain") or "").lower()
     from app_builder.services.sap_similar_tickets import wants_sap_similar_tickets
 
-    is_sap = selected_domain == "sap" or wants_sap_similar_tickets(prd_text, requirement)
+    source_upload = merged_plan.get("source_upload") if isinstance(merged_plan.get("source_upload"), dict) else {}
+    has_user_upload = bool(source_upload.get("rows"))
+    if selected_domain in ("support", "general") or has_user_upload:
+        is_sap = False
+    else:
+        is_sap = selected_domain == "sap" or wants_sap_similar_tickets(prd_text, requirement)
 
     if is_sap:
         from app_builder.services.sap_json_app_codegen_pipeline import (

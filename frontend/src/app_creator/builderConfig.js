@@ -28,7 +28,7 @@ const FULLSTACK_CONFIG = {
     newCardLabel: 'New agentic app',
     searchPlaceholder: 'Search agentic apps...',
     chatTitle: 'Agentic Builder',
-    chatWelcome: "Hi! I'm your Agentic Architect. First choose App domain above (Manufacturing, Retail, or SAP Similarity Tickets), then describe your app. I'll write a PRD, UI/UX, architecture, then generate your app from dynamic template data.",
+    chatWelcome: "Hi! I'm your Agentic Architect. Choose App domain, upload CSV/Excel if you have data, then describe your app. Uploaded rows drive dashboards, analytics trends, and tables — I'll write a PRD and generate your app.",
     chatUpdateTitle: 'Update Agentic App',
     backLabel: 'Back to Agentic Builder',
     planSteps: ['prd', 'uiux', 'arch'],

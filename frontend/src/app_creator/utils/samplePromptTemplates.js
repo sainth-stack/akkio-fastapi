@@ -1,7 +1,35 @@
 /**
  * Two ready-to-send sample prompts (no placeholders). User can read them in the sidebar and click Use.
  */
+export const SUPPORT_PROMPT_TEMPLATES = [
+    {
+        id: 'helpdesk_upload_v1',
+        title: 'IT helpdesk (upload file)',
+        subtitle: 'Attach tickets.xlsx or CSV — Dashboard, Data, Analytics trends, Predict',
+        prompt: `Build an IT service desk app from the uploaded file.
+Use only uploaded rows for every table, KPI, and chart (no synthetic or SAP demo data).
+Pages: Dashboard (open/closed/critical KPIs, status and priority charts), Data (full ticket table), Analytics (ticket volume trend by week from created_at, category and agent breakdowns), and Predict.
+No SAP similarity or community RAG.`,
+    },
+];
+
+export const GENERAL_UPLOAD_PROMPT = {
+    id: 'general_upload_v1',
+    title: 'Any business data (upload)',
+    subtitle: 'CSV/Excel with header row — auto KPIs and charts',
+    prompt: `Build a dashboard app from the uploaded spreadsheet.
+Use only this data for all tables, KPIs, charts, and downloads.
+Include Dashboard, Data, and Analytics pages. Add Predict if the file has numeric columns.`,
+};
+
 export const SAMPLE_PROMPT_TEMPLATES = [
+    {
+        id: 'vendor_upload_v1',
+        title: 'Vendor scorecard (upload)',
+        subtitle: 'Manufacturing vendor CSV — spend, delivery, risk',
+        prompt: `Build a manufacturing vendor management dashboard from the uploaded file.
+Use only uploaded rows. KPIs, charts, full vendor table, Analytics, and Predict.`,
+    },
     {
         id: 'operations_records_v1',
         title: 'Operations & records',
