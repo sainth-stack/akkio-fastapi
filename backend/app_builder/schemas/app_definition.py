@@ -18,6 +18,8 @@ class AppMeta(BaseModel):
     sapTicketSeedCount: Optional[int] = None
     sapRagPhase: Optional[str] = None  # dashboard | rag_complete
     predictConfig: Optional[Dict[str, Any]] = None
+    ragDocuments: List[Dict[str, Any]] = Field(default_factory=list)
+    ragSource: str = ""
 
 
 class AppTheme(BaseModel):

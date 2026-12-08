@@ -218,6 +218,9 @@ export default function BlockRenderer({
     const series = (normalized.series as Array<{ dataKey: string; name?: string; color?: string }>) || [];
     const xAxisKey = resolveXAxisKey(data, (normalized.xAxisKey as string) || 'period');
     const plotted = chartRows(data, series);
+    if (!data.length || !series.length || !plotted.length) {
+      return null;
+    }
     const Chart = type === 'lineChart' ? LineChart : BarChart;
     const chartHeight = (normalized.height as number) || (layout === 'grid' ? 280 : 320);
     const barLayout =
@@ -227,10 +230,7 @@ export default function BlockRenderer({
     return (
       <Paper sx={chartPaperSx[layout]} elevation={0}>
         {displayTitle ? <ChartCardTitle title={displayTitle} /> : null}
-        {data.length === 0 || !series.length ? (
-          <Typography variant="body2" color="text.secondary">No chart data</Typography>
-        ) : (
-          <Chart
+        <Chart
             data={plotted}
             series={series.map((s, i) => ({
               dataKey: s.dataKey,
@@ -241,8 +241,7 @@ export default function BlockRenderer({
             height={chartHeight}
             layout={type === 'barChart' ? barLayout : undefined}
             rich={Boolean(normalized.rich ?? type === 'lineChart')}
-          />
-        )}
+        />
       </Paper>
     );
   }
@@ -254,11 +253,15 @@ export default function BlockRenderer({
       name: String(row?.name ?? ''),
       value: typeof row?.value === 'number' ? row.value : Number(row?.value) || 0,
     }));
+    const nonzero = data.filter((row) => row.value > 0);
+    if (nonzero.length < 2) {
+      return null;
+    }
     const chartHeight = (normalized.height as number) || (layout === 'grid' ? 280 : 320);
     return (
       <Paper sx={chartPaperSx[layout]} elevation={0}>
         {displayTitle ? <ChartCardTitle title={displayTitle} /> : null}
-        <PieChart data={data} height={chartHeight} />
+        <PieChart data={nonzero} height={chartHeight} />
       </Paper>
     );
   }

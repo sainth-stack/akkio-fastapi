@@ -25,10 +25,12 @@ const ChatInterface = ({
 }) => {
     const [input, setInput] = useState("");
     const [attachment, setAttachment] = useState(null);
+    const [ragAttachment, setRagAttachment] = useState(null);
     const [uploadError, setUploadError] = useState("");
     const textareaRef = useRef(null);
     const messagesEndRef = useRef(null);
     const fileInputRef = useRef(null);
+    const ragFileInputRef = useRef(null);
 
     const showThinking = chatState === 'waiting';
     const isStreaming = chatState === 'streaming';
@@ -51,23 +53,45 @@ const ChatInterface = ({
         ta.style.overflowY = ta.scrollHeight > 120 ? 'auto' : 'hidden';
     }, [input]);
 
+    const uploadRagFile = async (file) => {
+        const body = new FormData();
+        body.append("file", file);
+        const res = await apiFetch("/app-builder/rag-document", { method: "POST", body });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            const detail = data.detail;
+            throw new Error(typeof detail === "string" ? detail : "Could not read that document.");
+        }
+        setRagAttachment(data);
+    };
+
     const handleFile = async (event) => {
         const file = event.target.files?.[0];
         event.target.value = "";
         if (!file) return;
         const name = file.name.toLowerCase();
         try {
-            if (name.endsWith(".csv") || name.endsWith(".txt") || name.endsWith(".tsv")) {
+            if (name.endsWith(".pdf") || name.endsWith(".docx") || name.endsWith(".md")) {
+                await uploadRagFile(file);
+            } else if (name.endsWith(".csv") || name.endsWith(".tsv")) {
                 const table = parseDelimited(await file.text());
                 if (!table) {
                     setUploadError("CSV needs a header row and at least one data row.");
                     return;
                 }
                 setAttachment({ filename: file.name, ...table });
+            } else if (name.endsWith(".txt")) {
+                const text = await file.text();
+                const table = parseDelimited(text);
+                if (table?.columns?.length >= 2 && table?.rows?.length) {
+                    setAttachment({ filename: file.name, ...table });
+                } else {
+                    await uploadRagFile(file);
+                }
             } else {
                 const body = new FormData();
                 body.append("file", file);
-                const res = await apiFetch("/api/app-builder/source-file", { method: "POST", body });
+                const res = await apiFetch("/app-builder/source-file", { method: "POST", body });
                 const data = await res.json().catch(() => ({}));
                 if (!res.ok) {
                     const detail = data.detail;
@@ -92,13 +116,18 @@ const ChatInterface = ({
                 upload = { filename: "pasted-table.csv", ...split.table };
             }
         }
+        const rag = ragAttachment;
         if (!text && upload) {
             text = `Build the application from ${upload.filename}. Use these rows for every table, chart, and download.`;
         }
+        if (!text && rag?.text) {
+            text = `Build the app using the uploaded knowledge document (${rag.filename}) for in-app RAG chat answers.`;
+        }
         if (!text || inputDisabled) return;
-        onSendMessage(text, upload);
+        onSendMessage(text, upload, rag);
         setInput("");
         setAttachment(null);
+        setRagAttachment(null);
         setUploadError("");
         if (textareaRef.current) textareaRef.current.style.height = "auto";
     };
@@ -164,6 +193,7 @@ const ChatInterface = ({
                                 <IoCloudUploadOutline size={14} />
                                 <span>{msg.file.filename}</span>
                                 {msg.file.rows ? <span>· {msg.file.rows} rows</span> : null}
+                                {msg.file.rag ? <span>· RAG document</span> : null}
                             </div>
                         )}
                         {isStreaming && msg.role === 'ai' && idx === messages.map(m => m.role).lastIndexOf('ai') && (
@@ -192,8 +222,14 @@ const ChatInterface = ({
             <div className="chat-input-area">
                 {attachment && (
                     <div className="chat-attachment">
-                        <span>{attachment.filename} · {attachment.rows?.length || 0} rows</span>
+                        <span>{attachment.filename} · {attachment.rows?.length || 0} rows (data)</span>
                         <button type="button" onClick={() => setAttachment(null)}>Remove</button>
+                    </div>
+                )}
+                {ragAttachment && (
+                    <div className="chat-attachment">
+                        <span>{ragAttachment.filename} · RAG knowledge doc</span>
+                        <button type="button" onClick={() => setRagAttachment(null)}>Remove</button>
                     </div>
                 )}
                 {uploadError && <div className="chat-upload-error">{uploadError}</div>}
@@ -201,11 +237,21 @@ const ChatInterface = ({
                     <button
                         type="button"
                         className="chat-upload-btn"
-                        title="Upload CSV or Excel"
+                        title="Upload CSV or Excel (app data)"
                         disabled={inputDisabled}
                         onClick={() => fileInputRef.current?.click()}
                     >
                         <IoCloudUploadOutline size={18} />
+                    </button>
+                    <button
+                        type="button"
+                        className="chat-upload-btn"
+                        title="Upload PDF, Word, or text (RAG knowledge)"
+                        disabled={inputDisabled}
+                        onClick={() => ragFileInputRef.current?.click()}
+                        style={{ marginLeft: -4 }}
+                    >
+                        <IoSparkles size={16} />
                     </button>
                     <input
                         ref={fileInputRef}
@@ -214,17 +260,24 @@ const ChatInterface = ({
                         hidden
                         onChange={handleFile}
                     />
+                    <input
+                        ref={ragFileInputRef}
+                        type="file"
+                        accept=".pdf,.docx,.md,.txt,text/plain,application/pdf"
+                        hidden
+                        onChange={handleFile}
+                    />
                     <textarea
                         ref={textareaRef}
                         className="chat-input"
-                        placeholder={isUpdateMode ? "Describe the change, paste a table, or upload CSV / Excel" : "Describe your app, paste a table, or upload CSV / Excel"}
+                        placeholder={isUpdateMode ? "Describe changes, upload data (CSV/Excel) or a RAG doc (PDF)" : "Describe your app · data file (CSV/Excel) · RAG doc (PDF) for chat"}
                         value={input}
                         onChange={(e) => setInput(e.target.value)}
                         onKeyDown={handleKeyDown}
                         rows={1}
                         disabled={inputDisabled}
                     />
-                    <button type="submit" className="send-button" disabled={inputDisabled || (!input.trim() && !attachment)} title="Send (Enter)">
+                    <button type="submit" className="send-button" disabled={inputDisabled || (!input.trim() && !attachment && !ragAttachment)} title="Send (Enter)">
                         <IoSend size={16} />
                     </button>
                 </form>

@@ -264,6 +264,8 @@ def build_knowledge_chunks(
     focus_page_id: Optional[str] = None,
 ) -> List[Tuple[str, str]]:
     """Return (chunk_id, text) sections for retrieval."""
+    from app_builder.services.prompt_rag_upload import uploaded_rag_chunks
+
     if _is_ecommerce_definition(defn):
         return _build_ecommerce_knowledge_chunks(defn)
 
@@ -272,7 +274,7 @@ def build_knowledge_chunks(
 
     data = _data_bag(defn)
     meta = defn.get("meta") or {}
-    chunks: List[Tuple[str, str]] = []
+    chunks: List[Tuple[str, str]] = list(uploaded_rag_chunks(defn))
     app_line = (
         f"Application: {meta.get('appName', 'Dashboard')}\n"
         f"Domain: {meta.get('domain', 'operations')}\n"
@@ -338,9 +340,11 @@ def retrieve_chunks(
     if not q_tokens:
         return [text for _, text in chunks[:top_k]]
     scored: List[Tuple[int, str]] = []
-    for _cid, text in chunks:
+    for cid, text in chunks:
         low = text.lower()
         score = sum(1 for t in q_tokens if t in low)
+        if str(cid).startswith("rag:"):
+            score += 4
         if "kpi" in q_tokens and "kpi" in low:
             score += 2
         if any(w in q_tokens for w in ("chart", "graph", "trend", "line", "bar")) and "chart" in low:
@@ -531,6 +535,11 @@ def format_policy_export(defn: Dict[str, Any], policies_text: str) -> str:
 
 
 async def build_policy_rag_export(defn: Dict[str, Any], *, llm: Any = None) -> str:
+    from app_builder.services.prompt_rag_upload import has_uploaded_rag, uploaded_rag_chunks
+
+    if has_uploaded_rag(defn):
+        body = "\n\n---\n\n".join(text for _, text in uploaded_rag_chunks(defn))
+        return format_policy_export(defn, body)
     policies = await generate_policies_from_prompt(_prompt_text(defn), llm=llm)
     return format_policy_export(defn, policies)
 
@@ -573,14 +582,14 @@ STORE DATA:
 """
 
 CHAT_SYSTEM_TEMPLATE = """You are the in-app analytics assistant for "{app_name}".
-Answer questions about KPIs, charts, tables, trends, and operational metrics using ONLY the APPLICATION DATA below.
-Topics may include supply chain, inventory, procurement, vendors, quality, plant performance, OEE, downtime, or spend — use whatever fields appear in the data.
+Answer using ONLY the APPLICATION DATA below. Sections labelled "Uploaded knowledge" are user-provided RAG documents (policies, SOPs, manuals) — treat them as authoritative for process and policy questions.
+For numeric questions (KPIs, spend, counts, vendors, inventory), prefer dashboard/table excerpts and any COMPUTED FROM UPLOADED ROWS block.
 Rules:
 - Quote exact numbers from the data when available (KPI values, chart stats, table samples).
+- For policy/procedure questions, cite the uploaded knowledge document in plain language.
 - Name the page or widget (chart title, KPI label) when referencing a metric.
-- Compare trends when the data includes time series or multiple points.
-- If the data does not contain enough information, say what is missing — do not invent metrics.
-- Be concise, professional, and use bullet points for multi-part answers.
+- If the data does not contain enough information, say what is missing — do not invent metrics or policy text.
+- Be concise, professional, and user-friendly; use bullet points for multi-part answers.
 
 APPLICATION DATA:
 {context}

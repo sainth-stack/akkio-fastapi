@@ -152,11 +152,41 @@ async def answer_app_chat(
             ),
         }
 
+    from app_builder.services.app_data_query_agent import enrich_rag_with_query_context, try_compute_answer
+
+    computed = try_compute_answer(defn, last_user)
+    policy_question = bool(
+        re.search(
+            r"\b(policy|policies|procedure|sop|compliance|approval|manual|handbook|regulation)\b",
+            last_user.lower(),
+        )
+    )
+    if (
+        computed
+        and not policy_question
+        and not re.search(r"\bwhy\b|\bexplain\b|\brecommend\b|\bshould we\b", last_user.lower())
+    ):
+        from app_builder.services.llm_observability_store import build_observability_event
+
+        return {
+            "content": computed,
+            "observability": build_observability_event(
+                source="app_data_query",
+                model="pandas/rules",
+                prompt=last_user,
+                output=computed,
+                llm_response_obj=None,
+            ),
+        }
+
     context = build_rag_context(
         defn,
         last_user or "overview",
         focus_page_id=page_id,
     )
+    extra = enrich_rag_with_query_context(defn, last_user)
+    if extra:
+        context = f"{context}\n\n---\n\n{extra}"
     if predict_mode and not _is_ecommerce_definition(defn):
         from app_builder.services.synthetic_predict import (
             default_features_from_definition,

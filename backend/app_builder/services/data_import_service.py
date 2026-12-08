@@ -202,6 +202,48 @@ def merge_upload_bytes(
         return _finish()
 
     if name.endswith((".xlsx", ".xls")):
+        from app_builder.services.prompt_source_upload import SOURCE_KEY, parse_tabular_bytes
+
+        sources = get_source_datasets(defn)
+        single_upload = len(sources) == 1 and str(sources[0].get("dataKey") or "") == SOURCE_KEY
+        if single_upload or len(sources) == 1:
+            parsed = parse_tabular_bytes(filename, raw)
+            ds = sources[0] if sources else _source_dataset_by_key(defn, SOURCE_KEY)
+            if not ds:
+                raise ValueError("Excel upload requires a source data model — regenerate the app first.")
+            columns = [str(c).strip() for c in (parsed.get("columns") or []) if str(c).strip()]
+            raw_rows = parsed.get("rows") if isinstance(parsed.get("rows"), list) else []
+            if ds.get("columns"):
+                mapped = _rows_for_source(defn, ds, raw_rows)
+            else:
+                from app_builder.services.prompt_source_upload import _records_from_rows
+
+                mapped = _records_from_rows(columns, raw_rows)
+            bag[str(ds["dataKey"])] = mapped
+            summary["updatedKeys"] = [str(ds["dataKey"])]
+            summary["rowCount"] = len(mapped)
+            defn["data"] = bag
+            try:
+                from app_builder.services.upload_driven_app import apply_upload_driven_app
+
+                if str(ds["dataKey"]) == SOURCE_KEY:
+                    req = str((defn.get("meta") or {}).get("requirement") or "")
+                    cols = ds.get("columns") or [
+                        {"field": str(c), "header": str(c), "type": "string"} for c in columns
+                    ]
+                    defn = apply_upload_driven_app(
+                        defn,
+                        rows=mapped,
+                        column_defs=cols,
+                        requirement=req,
+                    )
+                    bag = dict(defn.get("data") or {})
+                    bag[str(ds["dataKey"])] = mapped
+                    defn["data"] = bag
+            except Exception:
+                pass
+            return _finish()
+
         import pandas as pd
 
         sheets = pd.read_excel(io.BytesIO(raw), sheet_name=None)

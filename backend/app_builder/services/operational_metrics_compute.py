@@ -255,6 +255,8 @@ def _compute_kpi_value(label: str, value_key: str, rows: List[Dict[str, Any]]) -
             if rows and field in rows[0]:
                 total = sum(_num(r.get(field)) or 0 for r in rows)
                 if total:
+                    if "inr_lakh" in field or (field == "spend" and total < 100_000):
+                        return f"₹{total:,.0f} L"
                     if total >= 1_000_000:
                         return f"${total / 1_000_000:.2f}M"
                     if total >= 100_000:
@@ -1091,6 +1093,52 @@ def recompute_derived_data(defn: Dict[str, Any]) -> Dict[str, Any]:
     else:
         meta["dataSource"] = "computed_from_source"
     out["meta"] = meta
+    out = _hide_empty_chart_blocks(out, bag)
+    return out
+
+
+def _chart_data_is_empty(bag: Dict[str, Any], data_key: str, block: Dict[str, Any]) -> bool:
+    payload = bag.get(data_key)
+    btype = str(block.get("type") or "")
+    if btype == "pieChart":
+        if not isinstance(payload, list) or len(payload) < 2:
+            return True
+        return not any(_num(row.get("value")) for row in payload if isinstance(row, dict))
+    if btype in ("lineChart", "barChart"):
+        if not isinstance(payload, list) or not payload:
+            return True
+        series = block.get("series") or []
+        keys = [str(s.get("dataKey") or "") for s in series if isinstance(s, dict) and s.get("dataKey")]
+        if not keys:
+            keys = ["value"]
+        total = 0.0
+        for row in payload:
+            if not isinstance(row, dict):
+                continue
+            for k in keys:
+                total += abs(_num(row.get(k)) or 0)
+        return total == 0
+    return False
+
+
+def _hide_empty_chart_blocks(defn: Dict[str, Any], bag: Dict[str, Any]) -> Dict[str, Any]:
+    """Do not render chart widgets with no plottable series."""
+    out = dict(defn)
+    for page in out.get("pages") or []:
+        if not isinstance(page, dict):
+            continue
+        blocks = []
+        for block in page.get("blocks") or []:
+            if not isinstance(block, dict):
+                blocks.append(block)
+                continue
+            if block.get("type") in ("lineChart", "barChart", "pieChart"):
+                dk = str(block.get("dataKey") or "")
+                if dk and _chart_data_is_empty(bag, dk, block):
+                    continue
+            blocks.append(block)
+        page["blocks"] = blocks
+    out["pages"] = out.get("pages") or []
     return out
 
 

@@ -115,6 +115,7 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
     // ── Frontend-only track: structured JSON contracts ─────────────────────
     const [planJson, setPlanJson] = useState(null);          // { prd, uiux, design_tokens, blueprint }
     const sourceUploadRef = useRef(null);                    // CSV/Excel rows attached to the prompt
+    const ragUploadRef = useRef(null);                       // PDF/DOCX/TXT for in-app RAG (user-provided)
     const [appTrack, setAppTrack] = useState(null);          // "legacy" | "json_app" | "frontend_only"
     // ───────────────────────────────────────────────────────────────────────
     const [buildStatus, setBuildStatus] = useState(null);
@@ -208,22 +209,32 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
         });
     }, [appId]); // eslint-disable-line react-hooks/exhaustive-deps -- updateAppInDb stable enough
 
-    const saveAppRecordForRequirement = async (text, projectNameToUse, upload) => {
+    const mergePlanUploads = (base) => {
+        let next = base ? { ...base } : {};
+        const source = sourceUploadRef.current;
+        const rag = ragUploadRef.current;
+        if (source?.rows?.length) next = { ...next, source_upload: source };
+        if (rag?.text) next = { ...next, rag_upload: rag };
+        return Object.keys(next).length ? next : base;
+    };
+
+    const saveAppRecordForRequirement = async (text, projectNameToUse, upload, ragUpload) => {
         const existingId = appId || editId;
         const appName = (text || '').slice(0, 100) || projectNameToUse;
-        const source = upload || sourceUploadRef.current;
-        const planWithSource = (base) => (source ? { ...(base || {}), source_upload: source } : base);
+        if (upload?.rows?.length) sourceUploadRef.current = upload;
+        if (ragUpload?.text) ragUploadRef.current = ragUpload;
+        const hasPlanExtras = sourceUploadRef.current?.rows?.length || ragUploadRef.current?.text;
         if (existingId) {
             await api.put(`/app-builder/apps/${existingId}`, {
                 app_name: appName,
                 prompt: text,
                 project_name: projectNameToUse,
-                ...(source ? { plan_json: planWithSource(planJson) } : {}),
+                ...(hasPlanExtras ? { plan_json: mergePlanUploads(planJson) } : {}),
             });
             setAppId(existingId);
             return existingId;
         }
-        const createPlan = planWithSource(
+        const createPlan = mergePlanUploads(
             isFullstackKind(config.kind) && selectedDomain
                 ? { blueprint: { selected_domain: selectedDomain, domain: selectedDomain } }
                 : null,
@@ -244,7 +255,7 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
     };
 
     /** Chat: save requirement only — user runs PRD / UI/UX / Arch from Plan tab. */
-    const handleCaptureRequirement = async (text, upload) => {
+    const handleCaptureRequirement = async (text, upload, ragUpload) => {
         if (isFullstackKind(config.kind) && !selectedDomain) {
             setMessages((prev) => [
                 ...prev,
@@ -265,6 +276,10 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
             sourceUploadRef.current = upload;
             setPlanJson((prev) => ({ ...(prev || {}), source_upload: upload }));
         }
+        if (ragUpload?.text) {
+            ragUploadRef.current = ragUpload;
+            setPlanJson((prev) => ({ ...(prev || {}), rag_upload: ragUpload }));
+        }
 
         if (hasExistingCode && projectName) {
             handleUpdateCode(text, upload);
@@ -274,8 +289,12 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
         const newMessage = {
             role: 'user',
             content: text,
-            ...(upload?.rows?.length ? {
-                file: { filename: upload.filename || 'uploaded-file', rows: upload.rows.length },
+            ...(upload?.rows?.length || ragUpload?.text ? {
+                file: {
+                    filename: upload?.filename || ragUpload?.filename || 'uploaded-file',
+                    ...(upload?.rows?.length ? { rows: upload.rows.length } : {}),
+                    ...(ragUpload?.text ? { rag: true } : {}),
+                },
             } : {}),
         };
         const aiReply = isFullstackKind(config.kind)
@@ -296,7 +315,7 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
         setAgents({});
 
         try {
-            let createdAppId = await saveAppRecordForRequirement(text, localProjectName, upload);
+            let createdAppId = await saveAppRecordForRequirement(text, localProjectName, upload, ragUpload);
             if (createdAppId && !editId) {
                 navigate(config.editPath(createdAppId), { replace: true });
             }
@@ -630,7 +649,7 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
         };
     };
 
-    const handleChatMessage = (text, upload) => {
+    const handleChatMessage = (text, upload, ragUpload) => {
         if (upload?.rows?.length) {
             sourceUploadRef.current = upload;
             setPlanJson((prev) => ({ ...(prev || {}), source_upload: upload }));
@@ -642,6 +661,10 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
                 }).catch(() => {});
             }
         }
+        if (ragUpload?.text) {
+            ragUploadRef.current = ragUpload;
+            setPlanJson((prev) => ({ ...(prev || {}), rag_upload: ragUpload }));
+        }
         const hasGeneratedCode = currentPhase === 'code_generated'
             || currentPhase === 'agents_complete'
             || pipelineStatus === 'CODEGEN_COMPLETE'
@@ -651,7 +674,7 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
         if (projectName && hasGeneratedCode) {
             handleUpdateCode(text, upload);
         } else {
-            handleCaptureRequirement(text);
+            handleCaptureRequirement(text, upload, ragUpload);
         }
     };
 
@@ -1159,6 +1182,10 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
                         const rowCount = Array.isArray(savedUpload.rows) ? savedUpload.rows.length : 0;
                         parts.push(`**File:** ${savedUpload.filename}${rowCount ? ` (${rowCount} rows)` : ''}`);
                     }
+                    const savedRag = app.plan_json?.rag_upload;
+                    if (savedRag?.filename) {
+                        parts.push(`**RAG doc:** ${savedRag.filename}`);
+                    }
                     if (app.prd) parts.push('**PRD** loaded.');
                     if (app.generated_uiux) parts.push('**UI/UX Design** loaded.');
                     if (app.architecture) parts.push('**Architecture** loaded.');
@@ -1199,14 +1226,18 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
                     const summary = parts.length ? parts.join('\n') : 'App loaded. Continue from the Plan tab.';
 
                     const savedFile = app.plan_json?.source_upload;
+                    const savedRagDoc = app.plan_json?.rag_upload;
                     setMessages([
                         {
                             role: 'user',
                             content: app.prompt || '',
-                            ...(savedFile?.filename ? {
+                            ...(savedFile?.filename || savedRagDoc?.filename ? {
                                 file: {
-                                    filename: savedFile.filename,
-                                    rows: Array.isArray(savedFile.rows) ? savedFile.rows.length : 0,
+                                    filename: savedFile?.filename || savedRagDoc?.filename,
+                                    ...(savedFile?.rows?.length ? {
+                                        rows: savedFile.rows.length,
+                                    } : {}),
+                                    ...(savedRagDoc?.text ? { rag: true } : {}),
                                 },
                             } : {}),
                         },
@@ -1214,6 +1245,9 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
                     ]);
                     if (savedFile?.rows?.length) {
                         sourceUploadRef.current = savedFile;
+                    }
+                    if (savedRagDoc?.text) {
+                        ragUploadRef.current = savedRagDoc;
                     }
 
                     setCurrentPhase(deriveCurrentPhase(app));
@@ -1544,15 +1578,11 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
                     builder_kind: config.kind,
                     // Frontend-only track: pass structured planning contracts
                     plan_json: (() => {
-                        const upload = sourceUploadRef.current;
-                        const withUpload = (base) => (
-                            upload?.rows?.length ? { ...(base || {}), source_upload: upload } : base
-                        );
                         if (!isFullstackKind(config.kind)) {
-                            return withUpload(planJson || undefined);
+                            return mergePlanUploads(planJson || undefined);
                         }
                         const base = planJson || {};
-                        return withUpload({
+                        return mergePlanUploads({
                             ...base,
                             blueprint: {
                                 ...((base.blueprint) || {}),

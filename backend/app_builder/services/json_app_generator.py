@@ -174,6 +174,14 @@ def generate_json_app_files(
         app_name=app_name,
     )
 
+    rag_upload = merged_plan.get("rag_upload") if isinstance(merged_plan, dict) else None
+    if isinstance(rag_upload, dict) and str(rag_upload.get("text") or "").strip():
+        from app_builder.services.prompt_rag_upload import apply_rag_upload_to_definition
+
+        definition = AppDefinition.model_validate(
+            apply_rag_upload_to_definition(definition.model_dump(mode="json"), rag_upload)
+        )
+
     if "llm" in str(definition.meta.generatedBy or "").lower():
         from app_builder.services.generated_data_validation import validate_generated_definition
 
@@ -341,6 +349,17 @@ async def run_json_app_codegen(
             )
         except Exception as exc:
             logger.warning("[json_app] uploaded source was not applied: %s", exc)
+
+    rag_upload = merged_plan.get("rag_upload") if isinstance(merged_plan, dict) else None
+    if isinstance(rag_upload, dict) and str(rag_upload.get("text") or "").strip():
+        try:
+            from app_builder.services.prompt_rag_upload import apply_rag_upload_to_definition
+
+            definition = AppDefinition.model_validate(
+                apply_rag_upload_to_definition(definition.model_dump(mode="json"), rag_upload)
+            )
+        except Exception as exc:
+            logger.warning("[json_app] uploaded RAG document was not applied: %s", exc)
 
     await emit({
         "event": "app_definition_json",

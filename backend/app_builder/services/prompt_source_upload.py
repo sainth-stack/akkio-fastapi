@@ -142,6 +142,13 @@ def apply_prompt_embedded_table(
 def _cell(value: Any) -> Any:
     if value is None:
         return ""
+    if hasattr(value, "isoformat") and callable(getattr(value, "isoformat", None)):
+        try:
+            if getattr(value, "hour", 0) or getattr(value, "minute", 0) or getattr(value, "second", 0):
+                return value.strftime("%Y-%m-%d %H:%M")
+            return value.strftime("%Y-%m-%d")
+        except (ValueError, TypeError):
+            return str(value).strip()
     if isinstance(value, bool):
         return value
     if isinstance(value, float):
@@ -202,17 +209,30 @@ def parse_tabular_bytes(filename: str, raw: bytes) -> Dict[str, Any]:
     if name.endswith((".xlsx", ".xls")):
         import pandas as pd
 
-        sheets = pd.read_excel(io.BytesIO(raw), sheet_name=None)
+        sheets = pd.read_excel(io.BytesIO(raw), sheet_name=None, engine=None)
         frame = None
-        for sheet in sheets.values():
+        sheet_used = ""
+        for sheet_name, sheet in sheets.items():
             if sheet is not None and not sheet.empty:
                 frame = sheet
+                sheet_used = str(sheet_name)
                 break
         if frame is None:
             raise ValueError("Excel file has no data rows.")
         columns = [str(c).strip() for c in frame.columns if str(c).strip()]
-        records = frame.fillna("").to_dict(orient="records")
+        records = frame.where(frame.notna(), "").to_dict(orient="records")
         rows = [{str(k).strip(): _cell(v) for k, v in rec.items() if str(k).strip()} for rec in records]
+        out_name = filename or f"{sheet_used or 'upload'}.xlsx"
+        columns = [c for c in columns if c]
+        rows = [r for r in rows if any(v != "" for v in r.values())]
+        if len(columns) < 1 or not rows:
+            raise ValueError("The file needs a header row and at least one data row.")
+        return {
+            "filename": out_name,
+            "columns": columns[:40],
+            "rows": rows[:MAX_UPLOAD_ROWS],
+            "sheetName": sheet_used,
+        }
     else:
         text = raw.decode("utf-8-sig", errors="replace")
         from app_builder.services.data_import_service import _parse_csv_text

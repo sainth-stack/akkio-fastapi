@@ -50,6 +50,9 @@ class TestUploadDrivenTickets(unittest.TestCase):
 
         kpis = bag.get("kpis_dashboard") or {}
         self.assertEqual(str(kpis.get("total_tickets")).replace(",", ""), "60")
+        self.assertGreater(int(str(kpis.get("tickets_open", "0")).replace(",", "") or 0), 0)
+        self.assertGreater(int(str(kpis.get("tickets_closed", "0")).replace(",", "") or 0), 0)
+        self.assertNotEqual(str(kpis.get("resolution_rate_pct")), "0.0%")
         self.assertIn("resolution_rate_pct", kpis)
 
         trend = bag.get("chart_analytics_volume_trend") or []
@@ -64,6 +67,81 @@ class TestUploadDrivenTickets(unittest.TestCase):
         self.assertFalse(
             isinstance(bag.get("source_sap_tickets"), list) and bag.get("source_sap_tickets")
         )
+
+    def test_llm_wrong_charts_rebound_to_support_layout(self):
+        import pandas as pd
+        from app_builder.services.prompt_source_upload import apply_uploaded_source
+
+        path = self._tickets_xlsx_path()
+        df = pd.read_excel(path).fillna("")
+        columns = [str(c) for c in df.columns]
+        rows = df.to_dict(orient="records")
+        upload = {"filename": "tickets.xlsx", "columns": columns, "rows": rows}
+        req = (
+            "Customer support monitoring from upload. Pages: Dashboard, Analytics, and observability. "
+            "Use only uploaded rows."
+        )
+        defn = {
+            "meta": {"appName": "Support", "generatedBy": "llm"},
+            "navigation": [
+                {"label": "Dashboard", "path": "/", "pageId": "dashboard"},
+                {"label": "Analytics", "path": "/analytics", "pageId": "analytics"},
+            ],
+            "pages": [
+                {
+                    "id": "dashboard",
+                    "title": "Dashboard",
+                    "blocks": [
+                        {
+                            "type": "kpiRow",
+                            "dataKey": "kpis_dashboard",
+                            "items": [
+                                {"label": "Total tickets", "valueKey": "total_tickets"},
+                                {"label": "Open / in progress", "valueKey": "tickets_open"},
+                            ],
+                        },
+                        {
+                            "type": "lineChart",
+                            "title": "Total number of support tickets over time",
+                            "dataKey": "chart_dashboard_fake_trend",
+                            "xAxisKey": "period",
+                            "series": [{"dataKey": "value", "name": "Tickets"}],
+                        },
+                        {
+                            "type": "barChart",
+                            "title": "Average response time by support agent",
+                            "dataKey": "chart_dashboard_response_time",
+                            "xAxisKey": "assigned_agent",
+                            "series": [{"dataKey": "response_time", "name": "Hours"}],
+                        },
+                    ],
+                },
+                {
+                    "id": "analytics",
+                    "title": "Analytics",
+                    "blocks": [
+                        {
+                            "type": "pieChart",
+                            "title": "Distribution of ticket categories",
+                            "dataKey": "chart_analytics_wrong_pie",
+                            "categoryKey": "status",
+                        }
+                    ],
+                },
+            ],
+            "data": {},
+        }
+        out = apply_uploaded_source(defn, upload, requirement=req)
+        dash = next(p for p in out["pages"] if p.get("id") == "dashboard")
+        keys = {b.get("dataKey") for b in dash.get("blocks") or [] if isinstance(b, dict)}
+        self.assertIn("chart_dashboard_by_status", keys)
+        self.assertIn("chart_dashboard_by_priority", keys)
+        self.assertNotIn("chart_dashboard_fake_trend", keys)
+        self.assertNotIn("chart_dashboard_response_time", keys)
+        analytics = next(p for p in out["pages"] if p.get("id") == "analytics")
+        akeys = {b.get("dataKey") for b in analytics.get("blocks") or [] if isinstance(b, dict)}
+        self.assertIn("chart_analytics_volume_trend", akeys)
+        self.assertNotIn("chart_analytics_wrong_pie", akeys)
 
     def test_profile_columns_ticket_roles(self):
         from app_builder.services.data_profile import profile_columns

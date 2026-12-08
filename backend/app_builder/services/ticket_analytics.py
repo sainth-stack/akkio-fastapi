@@ -6,7 +6,17 @@ from collections import defaultdict
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
-_OPEN_STATUSES = frozenset({"open", "assigned", "in_progress", "in progress", "pending", "new"})
+_OPEN_STATUSES = frozenset({
+    "open",
+    "assigned",
+    "in_progress",
+    "in progress",
+    "pending",
+    "new",
+    "unassigned",
+    "waiting_for_requester",
+    "waiting_for_user",
+})
 _CLOSED_STATUSES = frozenset({"resolved", "closed", "done", "completed"})
 _CRITICAL = frozenset({"critical", "urgent", "p1", "sev1", "highest"})
 
@@ -42,12 +52,23 @@ def _parse_dt(raw: Any) -> Optional[datetime]:
 
 
 def _field_from_profile(profile: Dict[str, Any], role: str, *names: str) -> str:
-    for col in profile.get("columns") or []:
-        if not isinstance(col, dict):
-            continue
+    cols = [c for c in (profile.get("columns") or []) if isinstance(c, dict)]
+    for name in names:
+        want = _slug(name)
+        for col in cols:
+            field = str(col.get("field") or "")
+            header = str(col.get("header") or "")
+            if _slug(field) == want or _slug(header) == want:
+                return field
+    for col in cols:
+        if col.get("role") == role:
+            field = str(col.get("field") or "")
+            if names and field and _slug(field) in {_slug(n) for n in names}:
+                return field
+    for col in cols:
         if col.get("role") == role:
             return str(col.get("field") or "")
-    fields_blob = " ".join(str(c.get("field") or "") for c in profile.get("columns") or [])
+    fields_blob = " ".join(str(c.get("field") or "") for c in cols)
     for name in names:
         if name in fields_blob or _slug(name) in fields_blob:
             for col in profile.get("columns") or []:
@@ -74,7 +95,7 @@ def support_ticket_kpis(rows: List[Dict[str, Any]], profile: Dict[str, Any]) -> 
             continue
         st = str(r.get(status_f) or "").lower().replace(" ", "_")
         pr = str(r.get(priority_f) or "").lower()
-        if st in _OPEN_STATUSES or st in {"assigned", "in_progress"}:
+        if st in _OPEN_STATUSES:
             open_n += 1
         if st in _CLOSED_STATUSES:
             closed_n += 1

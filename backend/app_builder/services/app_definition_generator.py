@@ -814,6 +814,7 @@ def finalize_app_definition(
         )
         from app_builder.services.generated_data_validation import validate_generated_definition
         from app_builder.services.operational_metrics_compute import apply_source_data_pipeline
+        from app_builder.services.prompt_rag_upload import apply_rag_upload_to_definition
         from app_builder.services.prompt_source_upload import (
             apply_prompt_embedded_table,
             apply_uploaded_source,
@@ -825,6 +826,9 @@ def finalize_app_definition(
             dumped = apply_uploaded_source(dumped, upload, requirement=requirement or "")
         else:
             dumped, requirement = apply_prompt_embedded_table(dumped, requirement or "")
+        rag_upload = (plan_json or {}).get("rag_upload") if isinstance(plan_json, dict) else None
+        if isinstance(rag_upload, dict) and str(rag_upload.get("text") or "").strip():
+            dumped = apply_rag_upload_to_definition(dumped, rag_upload)
         defn = AppDefinition.model_validate(dumped)
         from app_builder.services.app_theme_generator import apply_theme_to_chart_blocks
         from app_builder.services.dashboard_layout import apply_dashboard_analytics_product_rules
@@ -850,8 +854,12 @@ def finalize_app_definition(
         piped = apply_source_data_pipeline(
             defn.model_dump(mode="json"), requirement=requirement, prd="", seed_if_empty=False,
         )
-        validate_generated_definition(AppDefinition.model_validate({**piped, "mock": piped.get("data") or {}}))
-        return AppDefinition.model_validate({**piped, "mock": piped.get("data") or {}})
+        piped_def = AppDefinition.model_validate({**piped, "mock": piped.get("data") or {}})
+        if isinstance(rag_upload, dict) and str(rag_upload.get("text") or "").strip():
+            piped = apply_rag_upload_to_definition(piped_def.model_dump(mode="json"), rag_upload)
+            piped_def = AppDefinition.model_validate({**piped, "mock": piped.get("data") or {}})
+        validate_generated_definition(piped_def)
+        return piped_def
     from app_builder.services.page_layout_intent import (
         enforce_kpis_on_dashboard_only,
         enforce_page_role_blocks,

@@ -248,6 +248,155 @@ def _ensure_nav_and_secondary_pages(
     return out
 
 
+_SUPPORT_CHART_KEYS = frozenset({
+    "chart_dashboard_by_status",
+    "chart_dashboard_by_priority",
+    "chart_analytics_volume_trend",
+    "chart_analytics_by_category",
+    "chart_analytics_by_agent",
+})
+
+
+def _strip_llm_charts(blocks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
+    for block in blocks:
+        if not isinstance(block, dict):
+            continue
+        if block.get("type") in ("lineChart", "barChart", "pieChart"):
+            dk = str(block.get("dataKey") or "")
+            if dk not in _SUPPORT_CHART_KEYS:
+                continue
+        out.append(block)
+    return out
+
+
+def _enforce_upload_profile_layout(
+    defn: Dict[str, Any],
+    profile: Dict[str, Any],
+    column_defs: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Replace LLM KPI/chart blocks with upload-profile bindings (manufacturing, vendor, inventory)."""
+    if is_support_ticket_profile(profile):
+        return _enforce_support_upload_layout(defn, profile, column_defs)
+
+    dash_charts = _chart_blocks_for_profile(profile, "dashboard")[:2]
+    analytics_charts = _chart_blocks_for_profile(profile, "analytics")
+    kpi_items = _kpi_items_for_profile(profile)
+    table_block = {
+        "type": "dataTable",
+        "title": "Source data",
+        "dataKey": SOURCE_KEY,
+        "columns": column_defs,
+        "searchable": True,
+    }
+
+    new_pages: List[Dict[str, Any]] = []
+    for page in defn.get("pages") or []:
+        if not isinstance(page, dict):
+            new_pages.append(page)
+            continue
+        pid = str(page.get("id") or "")
+        page_title = str(page.get("title") or "").lower()
+
+        if pid == "dashboard" or (not pid and "dashboard" in page_title):
+            new_pages.append(
+                {
+                    **page,
+                    "id": pid or "dashboard",
+                    "blocks": [
+                        {"type": "kpiRow", "dataKey": "kpis_dashboard", "items": kpi_items},
+                        *dash_charts,
+                        table_block,
+                    ],
+                }
+            )
+        elif pid == "analytics" or "analytic" in page_title:
+            blocks = list(analytics_charts) if analytics_charts else list(dash_charts)
+            new_pages.append({**page, "blocks": blocks})
+        elif pid == "data":
+            new_pages.append({**page, "blocks": [table_block]})
+        elif pid in ("reports",) or "report" in page_title:
+            blocks = list(analytics_charts[:2]) if analytics_charts else list(dash_charts[:1])
+            if blocks:
+                new_pages.append({**page, "blocks": blocks})
+            else:
+                new_pages.append({**page, "blocks": [table_block]})
+        else:
+            kept = [
+                b
+                for b in page.get("blocks") or []
+                if isinstance(b, dict)
+                and b.get("type") not in ("lineChart", "barChart", "pieChart", "kpiRow")
+            ]
+            new_pages.append({**page, "blocks": kept})
+
+    out = dict(defn)
+    out["pages"] = new_pages
+    return out
+
+
+def _enforce_support_upload_layout(
+    defn: Dict[str, Any],
+    profile: Dict[str, Any],
+    column_defs: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Replace LLM chart blocks with upload-derived support charts and canonical KPI keys."""
+    if not is_support_ticket_profile(profile):
+        return defn
+    dash_charts, analytics_charts = support_chart_blocks(profile)
+    kpi_items = support_kpi_items()
+    new_pages: List[Dict[str, Any]] = []
+    for page in defn.get("pages") or []:
+        if not isinstance(page, dict):
+            new_pages.append(page)
+            continue
+        pid = str(page.get("id") or "")
+        blocks = list(page.get("blocks") or [])
+        if pid == "dashboard":
+            kept = _strip_llm_charts(blocks)
+            kept = [b for b in kept if not (isinstance(b, dict) and b.get("type") == "kpiRow")]
+            has_table = any(isinstance(b, dict) and b.get("type") == "dataTable" for b in kept)
+            rebuilt: List[Dict[str, Any]] = [
+                {"type": "kpiRow", "dataKey": "kpis_dashboard", "items": kpi_items},
+                *dash_charts,
+            ]
+            if has_table:
+                rebuilt.extend(b for b in kept if isinstance(b, dict) and b.get("type") == "dataTable")
+            else:
+                rebuilt.append(
+                    {
+                        "type": "dataTable",
+                        "title": "Dashboard records",
+                        "dataKey": SOURCE_KEY,
+                        "columns": column_defs,
+                        "searchable": True,
+                    }
+                )
+            new_pages.append({**page, "blocks": rebuilt})
+        elif pid == "analytics":
+            new_pages.append({**page, "blocks": list(analytics_charts)})
+        elif pid == "data":
+            new_pages.append(
+                {
+                    **page,
+                    "blocks": [
+                        {
+                            "type": "dataTable",
+                            "title": "Source data",
+                            "dataKey": SOURCE_KEY,
+                            "columns": column_defs,
+                            "searchable": True,
+                        }
+                    ],
+                }
+            )
+        else:
+            new_pages.append(page)
+    out = dict(defn)
+    out["pages"] = new_pages
+    return out
+
+
 def _patch_dashboard(defn: Dict[str, Any], profile: Dict[str, Any]) -> Dict[str, Any]:
     pages = list(defn.get("pages") or [])
     kpi_items = _kpi_items_for_profile(profile)
@@ -327,7 +476,12 @@ def apply_upload_driven_app(
         out["pages"] = scaffolded_pages
         out["navigation"] = nav
     else:
-        out = _patch_dashboard(out, profile)
+        if is_support_ticket_profile(profile):
+            out = _enforce_support_upload_layout(out, profile, typed_cols)
+        elif out.get("pages"):
+            out = _enforce_upload_profile_layout(out, profile, typed_cols)
+        else:
+            out = _patch_dashboard(out, profile)
         out = _ensure_nav_and_secondary_pages(out, profile, typed_cols, requirement)
         if _wants_predict(requirement):
             nav = list(out.get("navigation") or [])

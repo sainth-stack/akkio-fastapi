@@ -72,6 +72,30 @@ async def apply_prompt_source_rows(
     return {"message": "Uploaded rows are now the app data", "rows": len(body.rows)}
 
 
+@router.post("/rag-document")
+async def parse_rag_document_file(
+    file: UploadFile = File(...),
+    current: CurrentUser = Depends(resolve_user),
+):
+    """Read a PDF, Word, or text file for in-app RAG (user-provided knowledge, not auto-generated)."""
+    del current
+    raw = await file.read()
+    if len(raw) > 8_000_000:
+        raise HTTPException(status_code=400, detail="File is larger than 8 MB.")
+    from app_builder.services.prompt_rag_upload import parse_rag_document_bytes
+
+    try:
+        return parse_rag_document_bytes(file.filename or "document.txt", raw)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.warning("[rag-document] parse failed: %s", exc)
+        raise HTTPException(
+            status_code=400,
+            detail="Could not read that file. Use PDF, DOCX, TXT, or Markdown.",
+        ) from exc
+
+
 @router.post("/source-file")
 async def parse_prompt_source_file(
     file: UploadFile = File(...),
