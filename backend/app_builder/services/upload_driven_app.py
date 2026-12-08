@@ -270,18 +270,59 @@ def _strip_llm_charts(blocks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return out
 
 
+def _dashboard_kpi_items_for_upload(
+    defn: Dict[str, Any],
+    profile: Dict[str, Any],
+    *,
+    requirement: str = "",
+    prd: str = "",
+) -> List[Dict[str, Any]]:
+    from app_builder.services.kpi_registry import dashboard_kpi_items_from_prompt
+    from app_builder.services.page_layout_intent import resolve_dashboard_page_id
+
+    pages = defn.get("pages") or []
+    nav = defn.get("navigation") or []
+    dash_id = resolve_dashboard_page_id(
+        [(str(p.get("id") or ""), str(p.get("title") or "")) for p in pages if isinstance(p, dict)],
+        [str(n.get("pageId") or "") for n in nav if isinstance(n, dict)],
+    ) or "dashboard"
+    dash_title = next(
+        (str(p.get("title") or "Dashboard") for p in pages if isinstance(p, dict) and str(p.get("id")) == dash_id),
+        "Dashboard",
+    )
+    prompt_items = dashboard_kpi_items_from_prompt(
+        prd=prd,
+        requirement=requirement,
+        page_title=dash_title,
+        page_id=dash_id,
+    )
+    if len(prompt_items) >= 2:
+        return prompt_items
+    return _kpi_items_for_profile(profile)
+
+
 def _enforce_upload_profile_layout(
     defn: Dict[str, Any],
     profile: Dict[str, Any],
     column_defs: List[Dict[str, Any]],
+    *,
+    requirement: str = "",
+    prd: str = "",
 ) -> Dict[str, Any]:
     """Replace LLM KPI/chart blocks with upload-profile bindings (manufacturing, vendor, inventory)."""
     if is_support_ticket_profile(profile):
-        return _enforce_support_upload_layout(defn, profile, column_defs)
+        return _enforce_support_upload_layout(
+            defn, profile, column_defs, requirement=requirement, prd=prd
+        )
+
+    from app_builder.services.kpi_registry import resolve_dashboard_kpi_data_key
 
     dash_charts = _chart_blocks_for_profile(profile, "dashboard")[:2]
     analytics_charts = _chart_blocks_for_profile(profile, "analytics")
-    kpi_items = _kpi_items_for_profile(profile)
+    kpi_items = _dashboard_kpi_items_for_upload(
+        defn, profile, requirement=requirement, prd=prd
+    )
+    kpi_data_key = resolve_dashboard_kpi_data_key(defn)
     table_block = {
         "type": "dataTable",
         "title": "Source data",
@@ -304,7 +345,7 @@ def _enforce_upload_profile_layout(
                     **page,
                     "id": pid or "dashboard",
                     "blocks": [
-                        {"type": "kpiRow", "dataKey": "kpis_dashboard", "items": kpi_items},
+                        {"type": "kpiRow", "dataKey": kpi_data_key, "items": kpi_items},
                         *dash_charts,
                         table_block,
                     ],
@@ -339,12 +380,39 @@ def _enforce_support_upload_layout(
     defn: Dict[str, Any],
     profile: Dict[str, Any],
     column_defs: List[Dict[str, Any]],
+    *,
+    requirement: str = "",
+    prd: str = "",
 ) -> Dict[str, Any]:
     """Replace LLM chart blocks with upload-derived support charts and canonical KPI keys."""
     if not is_support_ticket_profile(profile):
         return defn
+    from app_builder.services.kpi_registry import (
+        dashboard_kpi_items_from_prompt,
+        merge_prompt_labels_onto_canonical,
+        resolve_dashboard_kpi_data_key,
+    )
+    from app_builder.services.page_layout_intent import resolve_dashboard_page_id
+
     dash_charts, analytics_charts = support_chart_blocks(profile)
-    kpi_items = support_kpi_items()
+    pages_in = defn.get("pages") or []
+    nav_in = defn.get("navigation") or []
+    dash_id = resolve_dashboard_page_id(
+        [(str(p.get("id") or ""), str(p.get("title") or "")) for p in pages_in if isinstance(p, dict)],
+        [str(n.get("pageId") or "") for n in nav_in if isinstance(n, dict)],
+    ) or "dashboard"
+    dash_title = next(
+        (str(p.get("title") or "Dashboard") for p in pages_in if isinstance(p, dict) and str(p.get("id")) == dash_id),
+        "Dashboard",
+    )
+    prompt_items = dashboard_kpi_items_from_prompt(
+        prd=prd,
+        requirement=requirement,
+        page_title=dash_title,
+        page_id=dash_id,
+    )
+    kpi_items = merge_prompt_labels_onto_canonical(support_kpi_items(), prompt_items)
+    kpi_data_key = resolve_dashboard_kpi_data_key(defn)
     new_pages: List[Dict[str, Any]] = []
     for page in defn.get("pages") or []:
         if not isinstance(page, dict):
@@ -352,12 +420,12 @@ def _enforce_support_upload_layout(
             continue
         pid = str(page.get("id") or "")
         blocks = list(page.get("blocks") or [])
-        if pid == "dashboard":
+        if pid == dash_id or pid == "dashboard":
             kept = _strip_llm_charts(blocks)
             kept = [b for b in kept if not (isinstance(b, dict) and b.get("type") == "kpiRow")]
             has_table = any(isinstance(b, dict) and b.get("type") == "dataTable" for b in kept)
             rebuilt: List[Dict[str, Any]] = [
-                {"type": "kpiRow", "dataKey": "kpis_dashboard", "items": kpi_items},
+                {"type": "kpiRow", "dataKey": kpi_data_key, "items": kpi_items},
                 *dash_charts,
             ]
             if has_table:
@@ -436,6 +504,7 @@ def apply_upload_driven_app(
     rows: List[Dict[str, Any]],
     column_defs: List[Dict[str, Any]],
     requirement: str = "",
+    prd: str = "",
 ) -> Dict[str, Any]:
     """Attach dataProfile and ensure pages/KPIs/charts map to uploaded columns."""
     if not rows or not column_defs:
@@ -477,9 +546,13 @@ def apply_upload_driven_app(
         out["navigation"] = nav
     else:
         if is_support_ticket_profile(profile):
-            out = _enforce_support_upload_layout(out, profile, typed_cols)
+            out = _enforce_support_upload_layout(
+                out, profile, typed_cols, requirement=requirement, prd=prd
+            )
         elif out.get("pages"):
-            out = _enforce_upload_profile_layout(out, profile, typed_cols)
+            out = _enforce_upload_profile_layout(
+                out, profile, typed_cols, requirement=requirement, prd=prd
+            )
         else:
             out = _patch_dashboard(out, profile)
         out = _ensure_nav_and_secondary_pages(out, profile, typed_cols, requirement)

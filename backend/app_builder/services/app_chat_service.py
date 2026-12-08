@@ -155,16 +155,22 @@ async def answer_app_chat(
     from app_builder.services.app_data_query_agent import enrich_rag_with_query_context, try_compute_answer
 
     computed = try_compute_answer(defn, last_user)
+    low_user = last_user.lower()
     policy_question = bool(
         re.search(
             r"\b(policy|policies|procedure|sop|compliance|approval|manual|handbook|regulation)\b",
-            last_user.lower(),
+            low_user,
         )
+    )
+    solution_question = bool(
+        re.search(r"\bvls-\d+\b", last_user, re.I)
+        and re.search(r"\bsolution\b|\bresolve\b|\bresolution\b|\bproblem\b|\bwhat happened\b|\bhow was\b", low_user)
     )
     if (
         computed
         and not policy_question
-        and not re.search(r"\bwhy\b|\bexplain\b|\brecommend\b|\bshould we\b", last_user.lower())
+        and not solution_question
+        and not re.search(r"\bwhy\b|\bexplain\b|\brecommend\b|\bshould we\b", low_user)
     ):
         from app_builder.services.llm_observability_store import build_observability_event
 

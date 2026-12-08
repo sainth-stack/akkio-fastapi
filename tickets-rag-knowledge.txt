@@ -1,0 +1,662 @@
+TechServe ticket knowledge (RAG)
+Each entry: Ticket ID, description (problem statement), solution (2–3 paragraphs).
+
+Ticket ID: VLS-1001
+
+Description (problem statement): Wi-Fi drops every 10 minutes on 5th floor
+
+Solution:
+Problem statement for VLS-1001: Wi-Fi drops every 10 minutes on 5th floor Priority is critical and current status is in progress.
+Ravi owns this ticket. Network engineering will verify SSID profile, certificate, and access point coverage for the reported area.
+The assignee validates adapter drivers from the TechServe pack and confirms stable connectivity for at least fifteen minutes before closure. A full solution paragraph will be added to this knowledge entry when resolution_note is recorded on the ticket.
+
+---
+
+Ticket ID: VLS-1002
+
+Description (problem statement): Battery stuck at 60%
+
+Solution:
+Problem statement for VLS-1002: Battery stuck at 60% Priority is medium and current status is assigned.
+Kiran owns this ticket. Hardware support runs OEM battery diagnostics and checks for firmware or power-management conflicts.
+If health is below threshold or swelling is suspected, the unit is bench-tested and the battery is replaced under warranty when eligible. A full solution paragraph will be added to this knowledge entry when resolution_note is recorded on the ticket.
+
+---
+
+Ticket ID: VLS-1003
+
+Description (problem statement): Teams crashes after Windows update KB5034441
+
+Solution:
+Problem statement for VLS-1003: Teams crashes after Windows update KB5034441 The ticket was handled under category windows software with status resolved.
+Resolution: Updated Teams to the latest build and uninstalled KB5034441 from update history. Work was performed by Suresh.
+The fix was validated with the requester’s scenario before the ticket was marked resolved or closed. Any driver versions, updates removed, or profile changes were recorded in the ticket for audit.
+
+---
+
+Ticket ID: VLS-1004
+
+Description (problem statement): External monitor not detected through the HDMI port
+
+Solution:
+Problem statement for VLS-1004: External monitor not detected through the HDMI port Priority is critical and current status is unassigned.
+Display issues are triaged with cable, port, and graphics driver checks on the reported asset.
+Physical damage or no-post conditions are escalated for depot repair when warranty applies. A full solution paragraph will be added to this knowledge entry when resolution_note is recorded on the ticket.
+
+---
+
+Ticket ID: VLS-1005
+
+Description (problem statement): Webcam shows black screen in video meetings
+
+Solution:
+Problem statement for VLS-1005: Webcam shows black screen in video meetings The ticket was handled under category drivers devices with status closed.
+Resolution: Updated webcam driver and allowed camera access for Teams. Work was performed by Suresh.
+The fix was validated with the requester’s scenario before the ticket was marked resolved or closed. Any driver versions, updates removed, or profile changes were recorded in the ticket for audit.
+
+---
+
+Ticket ID: VLS-1006
+
+Description (problem statement): Wi-Fi adapter missing from network settings
+
+Solution:
+Problem statement for VLS-1006: Wi-Fi adapter missing from network settings The ticket was handled under category wifi network with status closed.
+Resolution: Reinstalled the wireless adapter driver from the TechServe driver pack. Work was performed by Ravi.
+The fix was validated with the requester’s scenario before the ticket was marked resolved or closed. Any driver versions, updates removed, or profile changes were recorded in the ticket for audit.
+
+---
+
+Ticket ID: VLS-1007
+
+Description (problem statement): Black screen on startup but the power light is on
+
+Solution:
+Problem statement for VLS-1007: Black screen on startup but the power light is on Priority is medium and current status is assigned.
+Kiran owns this ticket. Display issues are triaged with cable, port, and graphics driver checks on the reported asset.
+Physical damage or no-post conditions are escalated for depot repair when warranty applies. A full solution paragraph will be added to this knowledge entry when resolution_note is recorded on the ticket.
+
+---
+
+Ticket ID: VLS-1008
+
+Description (problem statement): Printer driver missing after Windows reinstall
+
+Solution:
+Problem statement for VLS-1008: Printer driver missing after Windows reinstall Priority is high and current status is unassigned.
+Peripheral issues are addressed using the TechServe driver pack and device-specific privacy or power settings.
+Dock, webcam, Bluetooth, and biometric devices are re-tested in the user’s primary meeting or desktop scenario. A full solution paragraph will be added to this knowledge entry when resolution_note is recorded on the ticket.
+
+---
+
+Ticket ID: VLS-1009
+
+Description (problem statement): Excel macros blocked after the latest security update
+
+Solution:
+Problem statement for VLS-1009: Excel macros blocked after the latest security update The ticket was handled under category windows software with status closed.
+Resolution: Added the finance macro folder to trusted locations. Work was performed by Suresh.
+The fix was validated with the requester’s scenario before the ticket was marked resolved or closed. Any driver versions, updates removed, or profile changes were recorded in the ticket for audit.
+
+---
+
+Ticket ID: VLS-1010
+
+Description (problem statement): USB-C docking station not recognised
+
+Solution:
+Problem statement for VLS-1010: USB-C docking station not recognised Priority is medium and current status is assigned.
+Suresh owns this ticket. Peripheral issues are addressed using the TechServe driver pack and device-specific privacy or power settings.
+Dock, webcam, Bluetooth, and biometric devices are re-tested in the user’s primary meeting or desktop scenario. A full solution paragraph will be added to this knowledge entry when resolution_note is recorded on the ticket.
+
+---
+
+Ticket ID: VLS-1011
+
+Description (problem statement): Laptop shuts down at 30% battery
+
+Solution:
+Problem statement for VLS-1011: Laptop shuts down at 30% battery Priority is medium and current status is assigned.
+Kiran owns this ticket. Hardware support runs OEM battery diagnostics and checks for firmware or power-management conflicts.
+If health is below threshold or swelling is suspected, the unit is bench-tested and the battery is replaced under warranty when eligible. A full solution paragraph will be added to this knowledge entry when resolution_note is recorded on the ticket.
+
+---
+
+Ticket ID: VLS-1012
+
+Description (problem statement): Blue screen error after installing the latest Windows update
+
+Solution:
+Problem statement for VLS-1012: Blue screen error after installing the latest Windows update Priority is low and current status is in progress.
+Suresh owns this ticket. Software support reviews recent updates and application logs to isolate the failing component.
+Repair prefers Office or profile rebuild over full reimage; problematic KBs are documented before any rollback. A full solution paragraph will be added to this knowledge entry when resolution_note is recorded on the ticket.
+
+---
+
+Ticket ID: VLS-1013
+
+Description (problem statement): Outlook freezes every time it is opened
+
+Solution:
+Problem statement for VLS-1013: Outlook freezes every time it is opened The ticket was handled under category windows software with status resolved.
+Resolution: Repaired the Office installation and rebuilt the Outlook profile. Work was performed by Suresh.
+The fix was validated with the requester’s scenario before the ticket was marked resolved or closed. Any driver versions, updates removed, or profile changes were recorded in the ticket for audit.
+
+---
+
+Ticket ID: VLS-1014
+
+Description (problem statement): Cracked screen after the laptop fell from the desk
+
+Solution:
+Problem statement for VLS-1014: Cracked screen after the laptop fell from the desk Priority is critical and current status is assigned.
+Kiran owns this ticket. Display issues are triaged with cable, port, and graphics driver checks on the reported asset.
+Physical damage or no-post conditions are escalated for depot repair when warranty applies. A full solution paragraph will be added to this knowledge entry when resolution_note is recorded on the ticket.
+
+---
+
+Ticket ID: VLS-1015
+
+Description (problem statement): Bluetooth mouse keeps disconnecting
+
+Solution:
+Problem statement for VLS-1015: Bluetooth mouse keeps disconnecting The ticket was handled under category drivers devices with status closed.
+Resolution: Updated Bluetooth driver and turned off power saving for the adapter. Work was performed by Suresh.
+The fix was validated with the requester’s scenario before the ticket was marked resolved or closed. Any driver versions, updates removed, or profile changes were recorded in the ticket for audit.
+
+---
+
+Ticket ID: VLS-1016
+
+Description (problem statement): Screen brightness cannot be changed
+
+Solution:
+Problem statement for VLS-1016: Screen brightness cannot be changed Priority is medium and current status is assigned.
+Kiran owns this ticket. Display issues are triaged with cable, port, and graphics driver checks on the reported asset.
+Physical damage or no-post conditions are escalated for depot repair when warranty applies. A full solution paragraph will be added to this knowledge entry when resolution_note is recorded on the ticket.
+
+---
+
+Ticket ID: VLS-1017
+
+Description (problem statement): Cannot connect to the corporate Wi-Fi after returning from leave
+
+Solution:
+Problem statement for VLS-1017: Cannot connect to the corporate Wi-Fi after returning from leave The ticket was handled under category wifi network with status resolved.
+Resolution: Forgot and re-added the corporate network profile; certificate renewed. Work was performed by Ravi.
+The fix was validated with the requester’s scenario before the ticket was marked resolved or closed. Any driver versions, updates removed, or profile changes were recorded in the ticket for audit.
+
+---
+
+Ticket ID: VLS-1018
+
+Description (problem statement): Fingerprint reader stopped working
+
+Solution:
+Problem statement for VLS-1018: Fingerprint reader stopped working The ticket was handled under category drivers devices with status resolved.
+Resolution: Reinstalled the fingerprint driver and re-enrolled fingerprints. Work was performed by Suresh.
+The fix was validated with the requester’s scenario before the ticket was marked resolved or closed. Any driver versions, updates removed, or profile changes were recorded in the ticket for audit.
+
+---
+
+Ticket ID: VLS-1019
+
+Description (problem statement): Very slow Wi-Fi speed in the Finance area during month end
+
+Solution:
+Problem statement for VLS-1019: Very slow Wi-Fi speed in the Finance area during month end Priority is medium and current status is assigned.
+Ravi owns this ticket. Network engineering will verify SSID profile, certificate, and access point coverage for the reported area.
+The assignee validates adapter drivers from the TechServe pack and confirms stable connectivity for at least fifteen minutes before closure. A full solution paragraph will be added to this knowledge entry when resolution_note is recorded on the ticket.
+
+---
+
+Ticket ID: VLS-1020
+
+Description (problem statement): Wi-Fi shows connected but no internet in the meeting room
+
+Solution:
+Problem statement for VLS-1020: Wi-Fi shows connected but no internet in the meeting room The ticket was handled under category wifi network with status resolved.
+Resolution: Reset network adapter and renewed the IP lease. Work was performed by Ravi.
+The fix was validated with the requester’s scenario before the ticket was marked resolved or closed. Any driver versions, updates removed, or profile changes were recorded in the ticket for audit.
+
+---
+
+Ticket ID: VLS-1021
+
+Description (problem statement): Screen flickers when running on battery
+
+Solution:
+Problem statement for VLS-1021: Screen flickers when running on battery The ticket was handled under category display hardware with status closed.
+Resolution: Updated graphics driver and disabled panel self refresh. Work was performed by Kiran.
+The fix was validated with the requester’s scenario before the ticket was marked resolved or closed. Any driver versions, updates removed, or profile changes were recorded in the ticket for audit.
+
+---
+
+Ticket ID: VLS-1022
+
+Description (problem statement): Laptop stuck on Working on updates after restart
+
+Solution:
+Problem statement for VLS-1022: Laptop stuck on Working on updates after restart The ticket was handled under category windows software with status resolved.
+Resolution: Booted into recovery and completed the pending update. Work was performed by Suresh.
+The fix was validated with the requester’s scenario before the ticket was marked resolved or closed. Any driver versions, updates removed, or profile changes were recorded in the ticket for audit.
+
+---
+
+Ticket ID: VLS-1023
+
+Description (problem statement): Charging light blinks orange and battery does not charge
+
+Solution:
+Problem statement for VLS-1023: Charging light blinks orange and battery does not charge Priority is low and current status is waiting for requester.
+Kiran owns this ticket. Hardware support runs OEM battery diagnostics and checks for firmware or power-management conflicts.
+If health is below threshold or swelling is suspected, the unit is bench-tested and the battery is replaced under warranty when eligible. A full solution paragraph will be added to this knowledge entry when resolution_note is recorded on the ticket.
+
+---
+
+Ticket ID: VLS-1024
+
+Description (problem statement): Battery drains from 100% to 20% in under one hour
+
+Solution:
+Problem statement for VLS-1024: Battery drains from 100% to 20% in under one hour Priority is critical and current status is in progress.
+Kiran owns this ticket. Hardware support runs OEM battery diagnostics and checks for firmware or power-management conflicts.
+If health is below threshold or swelling is suspected, the unit is bench-tested and the battery is replaced under warranty when eligible. A full solution paragraph will be added to this knowledge entry when resolution_note is recorded on the ticket.
+
+---
+
+Ticket ID: VLS-1025
+
+Description (problem statement): Charger connected but laptop shows plugged in, not charging
+
+Solution:
+Problem statement for VLS-1025: Charger connected but laptop shows plugged in, not charging Priority is high and current status is waiting for requester.
+Kiran owns this ticket. Hardware support runs OEM battery diagnostics and checks for firmware or power-management conflicts.
+If health is below threshold or swelling is suspected, the unit is bench-tested and the battery is replaced under warranty when eligible. A full solution paragraph will be added to this knowledge entry when resolution_note is recorded on the ticket.
+
+---
+
+Ticket ID: VLS-1026
+
+Description (problem statement): Battery swollen and trackpad is lifting
+
+Solution:
+Problem statement for VLS-1026: Battery swollen and trackpad is lifting The ticket was handled under category battery charging with status closed.
+Resolution: Laptop collected; battery and top cover replaced under warranty. Work was performed by Kiran.
+The fix was validated with the requester’s scenario before the ticket was marked resolved or closed. Any driver versions, updates removed, or profile changes were recorded in the ticket for audit.
+
+---
+
+Ticket ID: VLS-1027
+
+Description (problem statement): Audio not working in Teams calls
+
+Solution:
+Problem statement for VLS-1027: Audio not working in Teams calls Priority is medium and current status is in progress.
+Suresh owns this ticket. Peripheral issues are addressed using the TechServe driver pack and device-specific privacy or power settings.
+Dock, webcam, Bluetooth, and biometric devices are re-tested in the user’s primary meeting or desktop scenario. A full solution paragraph will be added to this knowledge entry when resolution_note is recorded on the ticket.
+
+---
+
+Ticket ID: VLS-1028
+
+Description (problem statement): Fingerprint reader stopped working
+
+Solution:
+Problem statement for VLS-1028: Fingerprint reader stopped working Priority is high and current status is assigned.
+Suresh owns this ticket. Peripheral issues are addressed using the TechServe driver pack and device-specific privacy or power settings.
+Dock, webcam, Bluetooth, and biometric devices are re-tested in the user’s primary meeting or desktop scenario. A full solution paragraph will be added to this knowledge entry when resolution_note is recorded on the ticket.
+
+---
+
+Ticket ID: VLS-1029
+
+Description (problem statement): Vertical lines appear on the display
+
+Solution:
+Problem statement for VLS-1029: Vertical lines appear on the display Priority is high and current status is waiting for requester.
+Kiran owns this ticket. Display issues are triaged with cable, port, and graphics driver checks on the reported asset.
+Physical damage or no-post conditions are escalated for depot repair when warranty applies. A full solution paragraph will be added to this knowledge entry when resolution_note is recorded on the ticket.
+
+---
+
+Ticket ID: VLS-1030
+
+Description (problem statement): Laptop shuts down at 30% battery
+
+Solution:
+Problem statement for VLS-1030: Laptop shuts down at 30% battery Priority is critical and current status is waiting for requester.
+Kiran owns this ticket. Hardware support runs OEM battery diagnostics and checks for firmware or power-management conflicts.
+If health is below threshold or swelling is suspected, the unit is bench-tested and the battery is replaced under warranty when eligible. A full solution paragraph will be added to this knowledge entry when resolution_note is recorded on the ticket.
+
+---
+
+Ticket ID: VLS-1031
+
+Description (problem statement): VPN disconnects whenever Wi-Fi roams between floors
+
+Solution:
+Problem statement for VLS-1031: VPN disconnects whenever Wi-Fi roams between floors The ticket was handled under category wifi network with status closed.
+Resolution: Updated Wi-Fi driver and disabled aggressive roaming in adapter settings. Work was performed by Ravi.
+The fix was validated with the requester’s scenario before the ticket was marked resolved or closed. Any driver versions, updates removed, or profile changes were recorded in the ticket for audit.
+
+---
+
+Ticket ID: VLS-1032
+
+Description (problem statement): Windows update fails with error 0x80070005
+
+Solution:
+Problem statement for VLS-1032: Windows update fails with error 0x80070005 The ticket was handled under category windows software with status closed.
+Resolution: Cleared the update cache and ran the Windows Update troubleshooter. Work was performed by Suresh.
+The fix was validated with the requester’s scenario before the ticket was marked resolved or closed. Any driver versions, updates removed, or profile changes were recorded in the ticket for audit.
+
+---
+
+Ticket ID: VLS-1033
+
+Description (problem statement): Webcam shows black screen in video meetings
+
+Solution:
+Problem statement for VLS-1033: Webcam shows black screen in video meetings The ticket was handled under category drivers devices with status resolved.
+Resolution: Updated webcam driver and allowed camera access for Teams. Work was performed by Suresh.
+The fix was validated with the requester’s scenario before the ticket was marked resolved or closed. Any driver versions, updates removed, or profile changes were recorded in the ticket for audit.
+
+---
+
+Ticket ID: VLS-1034
+
+Description (problem statement): Vertical lines appear on the display
+
+Solution:
+Problem statement for VLS-1034: Vertical lines appear on the display Priority is medium and current status is waiting for requester.
+Kiran owns this ticket. Display issues are triaged with cable, port, and graphics driver checks on the reported asset.
+Physical damage or no-post conditions are escalated for depot repair when warranty applies. A full solution paragraph will be added to this knowledge entry when resolution_note is recorded on the ticket.
+
+---
+
+Ticket ID: VLS-1035
+
+Description (problem statement): Wi-Fi drops every 10 minutes on 5th floor
+
+Solution:
+Problem statement for VLS-1035: Wi-Fi drops every 10 minutes on 5th floor Priority is medium and current status is waiting for requester.
+Ravi owns this ticket. Network engineering will verify SSID profile, certificate, and access point coverage for the reported area.
+The assignee validates adapter drivers from the TechServe pack and confirms stable connectivity for at least fifteen minutes before closure. A full solution paragraph will be added to this knowledge entry when resolution_note is recorded on the ticket.
+
+---
+
+Ticket ID: VLS-1036
+
+Description (problem statement): Charger connected but laptop shows plugged in, not charging
+
+Solution:
+Problem statement for VLS-1036: Charger connected but laptop shows plugged in, not charging The ticket was handled under category battery charging with status closed.
+Resolution: Replaced faulty power adapter. Work was performed by Kiran.
+The fix was validated with the requester’s scenario before the ticket was marked resolved or closed. Any driver versions, updates removed, or profile changes were recorded in the ticket for audit.
+
+---
+
+Ticket ID: VLS-1037
+
+Description (problem statement): Audio not working in Teams calls
+
+Solution:
+Problem statement for VLS-1037: Audio not working in Teams calls Priority is low and current status is in progress.
+Suresh owns this ticket. Peripheral issues are addressed using the TechServe driver pack and device-specific privacy or power settings.
+Dock, webcam, Bluetooth, and biometric devices are re-tested in the user’s primary meeting or desktop scenario. A full solution paragraph will be added to this knowledge entry when resolution_note is recorded on the ticket.
+
+---
+
+Ticket ID: VLS-1038
+
+Description (problem statement): Black screen on startup but the power light is on
+
+Solution:
+Problem statement for VLS-1038: Black screen on startup but the power light is on Priority is low and current status is unassigned.
+Display issues are triaged with cable, port, and graphics driver checks on the reported asset.
+Physical damage or no-post conditions are escalated for depot repair when warranty applies. A full solution paragraph will be added to this knowledge entry when resolution_note is recorded on the ticket.
+
+---
+
+Ticket ID: VLS-1039
+
+Description (problem statement): Blue screen error after installing the latest Windows update
+
+Solution:
+Problem statement for VLS-1039: Blue screen error after installing the latest Windows update Priority is low and current status is waiting for requester.
+Suresh owns this ticket. Software support reviews recent updates and application logs to isolate the failing component.
+Repair prefers Office or profile rebuild over full reimage; problematic KBs are documented before any rollback. A full solution paragraph will be added to this knowledge entry when resolution_note is recorded on the ticket.
+
+---
+
+Ticket ID: VLS-1040
+
+Description (problem statement): Black screen on startup but the power light is on
+
+Solution:
+Problem statement for VLS-1040: Black screen on startup but the power light is on Priority is high and current status is unassigned.
+Display issues are triaged with cable, port, and graphics driver checks on the reported asset.
+Physical damage or no-post conditions are escalated for depot repair when warranty applies. A full solution paragraph will be added to this knowledge entry when resolution_note is recorded on the ticket.
+
+---
+
+Ticket ID: VLS-1041
+
+Description (problem statement): Cannot connect to the corporate Wi-Fi after returning from leave
+
+Solution:
+Problem statement for VLS-1041: Cannot connect to the corporate Wi-Fi after returning from leave The ticket was handled under category wifi network with status closed.
+Resolution: Forgot and re-added the corporate network profile; certificate renewed. Work was performed by Ravi.
+The fix was validated with the requester’s scenario before the ticket was marked resolved or closed. Any driver versions, updates removed, or profile changes were recorded in the ticket for audit.
+
+---
+
+Ticket ID: VLS-1042
+
+Description (problem statement): Wi-Fi shows connected but no internet in the meeting room
+
+Solution:
+Problem statement for VLS-1042: Wi-Fi shows connected but no internet in the meeting room The ticket was handled under category wifi network with status closed.
+Resolution: Reset network adapter and renewed the IP lease. Work was performed by Ravi.
+The fix was validated with the requester’s scenario before the ticket was marked resolved or closed. Any driver versions, updates removed, or profile changes were recorded in the ticket for audit.
+
+---
+
+Ticket ID: VLS-1043
+
+Description (problem statement): Windows update fails with error 0x80070005
+
+Solution:
+Problem statement for VLS-1043: Windows update fails with error 0x80070005 Priority is high and current status is assigned.
+Suresh owns this ticket. Software support reviews recent updates and application logs to isolate the failing component.
+Repair prefers Office or profile rebuild over full reimage; problematic KBs are documented before any rollback. A full solution paragraph will be added to this knowledge entry when resolution_note is recorded on the ticket.
+
+---
+
+Ticket ID: VLS-1044
+
+Description (problem statement): Charging light blinks orange and battery does not charge
+
+Solution:
+Problem statement for VLS-1044: Charging light blinks orange and battery does not charge Priority is medium and current status is waiting for requester.
+Kiran owns this ticket. Hardware support runs OEM battery diagnostics and checks for firmware or power-management conflicts.
+If health is below threshold or swelling is suspected, the unit is bench-tested and the battery is replaced under warranty when eligible. A full solution paragraph will be added to this knowledge entry when resolution_note is recorded on the ticket.
+
+---
+
+Ticket ID: VLS-1045
+
+Description (problem statement): Wi-Fi drops every 10 minutes on 5th floor
+
+Solution:
+Problem statement for VLS-1045: Wi-Fi drops every 10 minutes on 5th floor Priority is high and current status is waiting for requester.
+Ravi owns this ticket. Network engineering will verify SSID profile, certificate, and access point coverage for the reported area.
+The assignee validates adapter drivers from the TechServe pack and confirms stable connectivity for at least fifteen minutes before closure. A full solution paragraph will be added to this knowledge entry when resolution_note is recorded on the ticket.
+
+---
+
+Ticket ID: VLS-1046
+
+Description (problem statement): Audio not working in Teams calls
+
+Solution:
+Problem statement for VLS-1046: Audio not working in Teams calls The ticket was handled under category drivers devices with status closed.
+Resolution: Reinstalled the audio driver and set the correct default device. Work was performed by Suresh.
+The fix was validated with the requester’s scenario before the ticket was marked resolved or closed. Any driver versions, updates removed, or profile changes were recorded in the ticket for audit.
+
+---
+
+Ticket ID: VLS-1047
+
+Description (problem statement): Battery stuck at 60%
+
+Solution:
+Problem statement for VLS-1047: Battery stuck at 60% Priority is medium and current status is assigned.
+Kiran owns this ticket. Hardware support runs OEM battery diagnostics and checks for firmware or power-management conflicts.
+If health is below threshold or swelling is suspected, the unit is bench-tested and the battery is replaced under warranty when eligible. A full solution paragraph will be added to this knowledge entry when resolution_note is recorded on the ticket.
+
+---
+
+Ticket ID: VLS-1048
+
+Description (problem statement): Screen brightness cannot be changed
+
+Solution:
+Problem statement for VLS-1048: Screen brightness cannot be changed Priority is high and current status is waiting for requester.
+Kiran owns this ticket. Display issues are triaged with cable, port, and graphics driver checks on the reported asset.
+Physical damage or no-post conditions are escalated for depot repair when warranty applies. A full solution paragraph will be added to this knowledge entry when resolution_note is recorded on the ticket.
+
+---
+
+Ticket ID: VLS-1049
+
+Description (problem statement): Printer driver missing after Windows reinstall
+
+Solution:
+Problem statement for VLS-1049: Printer driver missing after Windows reinstall The ticket was handled under category drivers devices with status closed.
+Resolution: Installed the approved printer driver from the TechServe driver pack. Work was performed by Suresh.
+The fix was validated with the requester’s scenario before the ticket was marked resolved or closed. Any driver versions, updates removed, or profile changes were recorded in the ticket for audit.
+
+---
+
+Ticket ID: VLS-1050
+
+Description (problem statement): Wi-Fi drops every 10 minutes on 5th floor
+
+Solution:
+Problem statement for VLS-1050: Wi-Fi drops every 10 minutes on 5th floor Priority is medium and current status is in progress.
+Ravi owns this ticket. Network engineering will verify SSID profile, certificate, and access point coverage for the reported area.
+The assignee validates adapter drivers from the TechServe pack and confirms stable connectivity for at least fifteen minutes before closure. A full solution paragraph will be added to this knowledge entry when resolution_note is recorded on the ticket.
+
+---
+
+Ticket ID: VLS-1051
+
+Description (problem statement): Wi-Fi drops every 10 minutes on 5th floor
+
+Solution:
+Problem statement for VLS-1051: Wi-Fi drops every 10 minutes on 5th floor Priority is low and current status is assigned.
+Ravi owns this ticket. Network engineering will verify SSID profile, certificate, and access point coverage for the reported area.
+The assignee validates adapter drivers from the TechServe pack and confirms stable connectivity for at least fifteen minutes before closure. A full solution paragraph will be added to this knowledge entry when resolution_note is recorded on the ticket.
+
+---
+
+Ticket ID: VLS-1052
+
+Description (problem statement): Battery stuck at 60%
+
+Solution:
+Problem statement for VLS-1052: Battery stuck at 60% The ticket was handled under category battery charging with status resolved.
+Resolution: Battery calibration and BIOS update restored full charge. Work was performed by Kiran.
+The fix was validated with the requester’s scenario before the ticket was marked resolved or closed. Any driver versions, updates removed, or profile changes were recorded in the ticket for audit.
+
+---
+
+Ticket ID: VLS-1053
+
+Description (problem statement): Windows update fails with error 0x80070005
+
+Solution:
+Problem statement for VLS-1053: Windows update fails with error 0x80070005 Priority is medium and current status is in progress.
+Suresh owns this ticket. Software support reviews recent updates and application logs to isolate the failing component.
+Repair prefers Office or profile rebuild over full reimage; problematic KBs are documented before any rollback. A full solution paragraph will be added to this knowledge entry when resolution_note is recorded on the ticket.
+
+---
+
+Ticket ID: VLS-1054
+
+Description (problem statement): Vertical lines appear on the display
+
+Solution:
+Problem statement for VLS-1054: Vertical lines appear on the display Priority is critical and current status is in progress.
+Kiran owns this ticket. Display issues are triaged with cable, port, and graphics driver checks on the reported asset.
+Physical damage or no-post conditions are escalated for depot repair when warranty applies. A full solution paragraph will be added to this knowledge entry when resolution_note is recorded on the ticket.
+
+---
+
+Ticket ID: VLS-1055
+
+Description (problem statement): Battery stuck at 60%
+
+Solution:
+Problem statement for VLS-1055: Battery stuck at 60% The ticket was handled under category battery charging with status resolved.
+Resolution: Battery calibration and BIOS update restored full charge. Work was performed by Kiran.
+The fix was validated with the requester’s scenario before the ticket was marked resolved or closed. Any driver versions, updates removed, or profile changes were recorded in the ticket for audit.
+
+---
+
+Ticket ID: VLS-1056
+
+Description (problem statement): Vertical lines appear on the display
+
+Solution:
+Problem statement for VLS-1056: Vertical lines appear on the display Priority is medium and current status is in progress.
+Kiran owns this ticket. Display issues are triaged with cable, port, and graphics driver checks on the reported asset.
+Physical damage or no-post conditions are escalated for depot repair when warranty applies. A full solution paragraph will be added to this knowledge entry when resolution_note is recorded on the ticket.
+
+---
+
+Ticket ID: VLS-1057
+
+Description (problem statement): Blue screen error after installing the latest Windows update
+
+Solution:
+Problem statement for VLS-1057: Blue screen error after installing the latest Windows update Priority is medium and current status is in progress.
+Suresh owns this ticket. Software support reviews recent updates and application logs to isolate the failing component.
+Repair prefers Office or profile rebuild over full reimage; problematic KBs are documented before any rollback. A full solution paragraph will be added to this knowledge entry when resolution_note is recorded on the ticket.
+
+---
+
+Ticket ID: VLS-1058
+
+Description (problem statement): Blue screen error after installing the latest Windows update
+
+Solution:
+Problem statement for VLS-1058: Blue screen error after installing the latest Windows update Priority is low and current status is in progress.
+Suresh owns this ticket. Software support reviews recent updates and application logs to isolate the failing component.
+Repair prefers Office or profile rebuild over full reimage; problematic KBs are documented before any rollback. A full solution paragraph will be added to this knowledge entry when resolution_note is recorded on the ticket.
+
+---
+
+Ticket ID: VLS-1059
+
+Description (problem statement): Excel macros blocked after the latest security update
+
+Solution:
+Problem statement for VLS-1059: Excel macros blocked after the latest security update The ticket was handled under category windows software with status closed.
+Resolution: Added the finance macro folder to trusted locations. Work was performed by Suresh.
+The fix was validated with the requester’s scenario before the ticket was marked resolved or closed. Any driver versions, updates removed, or profile changes were recorded in the ticket for audit.
+
+---
+
+Ticket ID: VLS-1060
+
+Description (problem statement): Printer driver missing after Windows reinstall
+
+Solution:
+Problem statement for VLS-1060: Printer driver missing after Windows reinstall Priority is medium and current status is in progress.
+Suresh owns this ticket. Peripheral issues are addressed using the TechServe driver pack and device-specific privacy or power settings.
+Dock, webcam, Bluetooth, and biometric devices are re-tested in the user’s primary meeting or desktop scenario. A full solution paragraph will be added to this knowledge entry when resolution_note is recorded on the ticket.
+
+---

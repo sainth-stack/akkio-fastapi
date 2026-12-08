@@ -20,6 +20,10 @@ class AppMeta(BaseModel):
     predictConfig: Optional[Dict[str, Any]] = None
     ragDocuments: List[Dict[str, Any]] = Field(default_factory=list)
     ragSource: str = ""
+    dataProfile: Optional[Dict[str, Any]] = None
+    dataTruth: str = ""
+    requirement: str = ""
+    uploadedFile: str = ""
 
 
 class AppTheme(BaseModel):

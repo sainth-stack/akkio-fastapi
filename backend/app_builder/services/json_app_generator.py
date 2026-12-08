@@ -345,6 +345,7 @@ async def run_json_app_codegen(
                     definition.model_dump(mode="json"),
                     upload,
                     requirement=requirement,
+                    prd=prd_text or "",
                 )
             )
         except Exception as exc:

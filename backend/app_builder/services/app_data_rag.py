@@ -582,11 +582,11 @@ STORE DATA:
 """
 
 CHAT_SYSTEM_TEMPLATE = """You are the in-app analytics assistant for "{app_name}".
-Answer using ONLY the APPLICATION DATA below. Sections labelled "Uploaded knowledge" are user-provided RAG documents (policies, SOPs, manuals) — treat them as authoritative for process and policy questions.
-For numeric questions (KPIs, spend, counts, vendors, inventory), prefer dashboard/table excerpts and any COMPUTED FROM UPLOADED ROWS block.
+Answer using ONLY the APPLICATION DATA below. Sections labelled "Uploaded knowledge" may list tickets as: Ticket ID, description (problem statement), and solution (2–3 paragraphs) — use those for problem/solution questions.
+For numeric questions (KPIs, counts, open tickets), prefer dashboard/table excerpts and any COMPUTED FROM UPLOADED ROWS block.
 Rules:
 - Quote exact numbers from the data when available (KPI values, chart stats, table samples).
-- For policy/procedure questions, cite the uploaded knowledge document in plain language.
+- For "what was the issue / solution on VLS-####", cite the uploaded knowledge entry for that ticket ID.
 - Name the page or widget (chart title, KPI label) when referencing a metric.
 - If the data does not contain enough information, say what is missing — do not invent metrics or policy text.
 - Be concise, professional, and user-friendly; use bullet points for multi-part answers.

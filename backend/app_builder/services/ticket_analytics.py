@@ -250,9 +250,14 @@ def apply_support_derived_data(
     """Fill KPI and chart bags for support_tickets blueprint."""
     if not rows:
         return defn
+    from app_builder.services.kpi_registry import resolve_dashboard_kpi_data_key, sync_kpi_bundle_alias
+
     out = dict(defn)
     bag = dict(out.get("data") or {})
-    bag["kpis_dashboard"] = support_ticket_kpis(rows, profile)
+    kpi_bundle = support_ticket_kpis(rows, profile)
+    bundle_key = resolve_dashboard_kpi_data_key(out)
+    bag[bundle_key] = kpi_bundle
+    sync_kpi_bundle_alias(bag, bundle_key)
 
     status_f = _field_from_profile(profile, "category", "status") or "status"
     priority_f = _field_from_profile(profile, "category", "priority") or "priority"

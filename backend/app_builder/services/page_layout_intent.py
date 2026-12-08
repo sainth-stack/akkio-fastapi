@@ -535,6 +535,48 @@ def enforce_kpis_on_dashboard_only(defn: Any, *, prd: str = "", requirement: str
                 (b for b in blocks if isinstance(b, dict) and b.get("type") == "kpiRow"),
                 None,
             )
+            from app_builder.services.kpi_registry import (
+                is_canonical_support_kpi_row,
+                merge_prompt_labels_onto_canonical,
+            )
+            from app_builder.services.ticket_analytics import is_support_ticket_profile
+
+            meta_prof = getattr(defn, "meta", None)
+            profile = {}
+            if meta_prof is not None:
+                prof_raw = getattr(meta_prof, "dataProfile", None)
+                if isinstance(prof_raw, dict):
+                    profile = prof_raw
+            if (
+                existing_kpi
+                and is_support_ticket_profile(profile)
+                and is_canonical_support_kpi_row(list(existing_kpi.get("items") or []))
+                and expected
+            ):
+                merged = merge_prompt_labels_onto_canonical(
+                    list(existing_kpi.get("items") or []),
+                    expected,
+                )
+                blocks = [
+                    b
+                    if not (isinstance(b, dict) and b.get("type") == "kpiRow")
+                    else {
+                        **b,
+                        "dataKey": b.get("dataKey") or f"kpis_{page.id}",
+                        "items": merged,
+                    }
+                    for b in blocks
+                ]
+                blocks = _kpi_row_first(blocks)
+                new_pages.append(
+                    type(page)(
+                        id=page.id,
+                        title=page.title,
+                        subtitle=page.subtitle,
+                        blocks=blocks,
+                    )
+                )
+                continue
             if existing_kpi and expected and should_replace_dashboard_kpis(
                 list(existing_kpi.get("items") or []),
                 expected,

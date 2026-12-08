@@ -249,8 +249,22 @@ def build_kpi_items_from_context(
     prd: str = "",
 ) -> List[Dict[str, str]]:
     """KPI row items from PRD section + create prompt (deduped)."""
+    from app_builder.services.kpi_registry import dashboard_kpi_items_from_prompt
     from app_builder.services.prd_compliance import extract_expected_kpis
     from app_builder.services.prd_structure_parser import page_prompt_context
+
+    dash_title = "Dashboard"
+    m = re.search(r"(?im)^#+\s*(.+)$", section or "")
+    if m:
+        dash_title = m.group(1).strip()
+    formal = dashboard_kpi_items_from_prompt(
+        prd=prd,
+        requirement=requirement,
+        page_title=dash_title,
+        page_id=page_id,
+    )
+    if len(formal) >= 2:
+        return formal
 
     ctx = page_prompt_context(prd, requirement, "Dashboard", page_id, include_requirement_tail=True)
     combined = "\n\n".join(x for x in (section.strip(), ctx.strip()) if x)

@@ -823,7 +823,12 @@ def finalize_app_definition(
         dumped = defn.model_dump(mode="json")
         upload = (plan_json or {}).get("source_upload") if isinstance(plan_json, dict) else None
         if isinstance(upload, dict) and upload.get("rows"):
-            dumped = apply_uploaded_source(dumped, upload, requirement=requirement or "")
+            dumped = apply_uploaded_source(
+                dumped,
+                upload,
+                requirement=requirement or "",
+                prd=prd or "",
+            )
         else:
             dumped, requirement = apply_prompt_embedded_table(dumped, requirement or "")
         rag_upload = (plan_json or {}).get("rag_upload") if isinstance(plan_json, dict) else None
@@ -852,7 +857,10 @@ def finalize_app_definition(
         defn = ensure_observability_features(defn, prd=prd, requirement=requirement)
         defn = apply_theme_to_chart_blocks(defn, replace_generic_colors=True)
         piped = apply_source_data_pipeline(
-            defn.model_dump(mode="json"), requirement=requirement, prd="", seed_if_empty=False,
+            defn.model_dump(mode="json"),
+            requirement=requirement,
+            prd=prd or "",
+            seed_if_empty=False,
         )
         piped_def = AppDefinition.model_validate({**piped, "mock": piped.get("data") or {}})
         if isinstance(rag_upload, dict) and str(rag_upload.get("text") or "").strip():

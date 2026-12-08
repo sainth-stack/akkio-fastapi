@@ -255,6 +255,7 @@ def apply_uploaded_source(
     upload: Dict[str, Any],
     *,
     requirement: str = "",
+    prd: str = "",
 ) -> Dict[str, Any]:
     """Replace source rows, tables, and computed charts with the uploaded table."""
     columns = [str(c).strip() for c in (upload.get("columns") or []) if str(c).strip()]
@@ -342,6 +343,7 @@ def apply_uploaded_source(
             rows=rows,
             column_defs=column_defs,
             requirement=requirement,
+            prd=prd,
         )
         typed_cols = (out.get("meta") or {}).get("sourceDatasets", [{}])[0].get("columns") or column_defs
         column_defs = typed_cols
