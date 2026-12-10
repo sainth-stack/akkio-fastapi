@@ -133,13 +133,17 @@ def _serve_static_file(full_path: str) -> Response:
             status_code=503,
             detail="Asset still being written; retry in a few seconds.",
         )
+    # Short cache for JS/CSS so a truncated download is not sticky for an hour.
+    lower = full_path.lower()
+    cache = "public, max-age=120" if lower.endswith((".js", ".css")) else "public, max-age=3600"
     return Response(
         content=body,
         media_type=_guess_media_type(full_path),
         headers={
             "Content-Length": str(len(body)),
-            "Cache-Control": "public, max-age=3600",
+            "Cache-Control": cache,
             "Accept-Ranges": "none",
+            "X-Content-Type-Options": "nosniff",
         },
     )
 

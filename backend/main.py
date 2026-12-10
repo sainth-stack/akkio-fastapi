@@ -10,6 +10,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
 
@@ -68,6 +69,8 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
     return JSONResponse(status_code=422, content={"detail": exc.errors()})
 
 
+# Compress large Vite bundles (/app/.../assets/*.js can be multi‑MB without this).
+app.add_middleware(GZipMiddleware, minimum_size=860)
 app.add_middleware(CORSMiddleware, **build_cors_middleware_kwargs())
 
 from api.akkio.main import akkio_router

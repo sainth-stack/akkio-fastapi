@@ -1,0 +1,182 @@
+Vendor scorecard knowledge (RAG)
+Each entry: Vendor ID, description (problem statement), solution (2–3 paragraphs).
+
+Vendor ID: VND-1001
+Vendor name: Apex Metals
+
+Description (problem statement): Late heat-certificate packets delayed goods receipt for steel coils in Plant A.
+
+Solution:
+Apex Metals must attach mill certificates in the ASN pack before dispatch. Receiving will reject any coil lot without certificate reference on the delivery note.
+Quality confirmed a one-time waiver for the last three lots after vendor emailed PDFs. Going forward, ASN validation in ERP blocks GR without document link.
+Vendor rating stays Low risk while on-time certificate compliance remains above 95%.
+
+---
+
+Vendor ID: VND-1002
+Vendor name: Nova Components
+
+Description (problem statement): PCB batch showed intermittent solder voids on power modules after SMT.
+
+Solution:
+Nova Components opened an 8D and reworked the stencil aperture for the affected SKU. Incoming inspection now samples five boards per lot for x-ray voids.
+Defect rate target is under 2.0%. Current lot holds are released only after FAIR sign-off.
+If three consecutive lots fail sampling, the vendor moves to High risk and dual-source RFQ starts.
+
+---
+
+Vendor ID: VND-1003
+Vendor name: Prime Polymers
+
+Description (problem statement): Shrink film thickness varied below print-spec on month-end rush orders.
+
+Solution:
+Prime Polymers locked a controlled recipe and shared CPK charts for film gauge. Packaging line will not change film supplier mid-run without change control.
+A buffer of two weeks of approved film is held in WH-East for peak months.
+Vendor remains preferred for packaging while defect rate stays under 2%.
+
+---
+
+Vendor ID: VND-1004
+Vendor name: Orbit Fasteners
+
+Description (problem statement): Bolt hardness out of range caused line stoppages on assembly cell 3.
+
+Solution:
+Orbit Fasteners is on a Corrective Action Plan. Every lot needs hardness certificate and third-party lab spot check until three clean lots are accepted.
+Buyer reduced open POs by 40% and activated ForgeWorks as alternate for M8/M10 fasteners.
+Risk stays High until on-time delivery exceeds 88% and defect rate falls below 2.5%.
+
+---
+
+Vendor ID: VND-1005
+Vendor name: Summit Logistics
+
+Description (problem statement): Inbound truck dwell time at gate exceeded SLA during monsoon week.
+
+Solution:
+Summit Logistics must pre-book dock slots 24 hours ahead and send e-POD within 4 hours of unload.
+Plant logistics will fine missed slots per contract clause 4.2. Alternate ClearPath lanes cover overflow on peak Fridays.
+Medium risk continues until average dock compliance is above 90% for two months.
+
+---
+
+Vendor ID: VND-1006
+Vendor name: Helix Sensors
+
+Description (problem statement): Sensor calibration drift reported on temperature probes after 90 days.
+
+Solution:
+Helix Sensors extended warranty calibration to 180 days and shipped a field recalibration kit.
+Maintenance logs probe serials against work orders; failed probes return under RMA within 5 days.
+Vendor remains Low risk and preferred electronics source while OTD stays above 90%.
+
+---
+
+Vendor ID: VND-1007
+Vendor name: Delta Castings
+
+Description (problem statement): Casting porosity caused scrap on housing batch HF-220.
+
+Solution:
+Delta Castings must run process FMEA and share melt charts before the next heat. Incoming QC holds all housing lots for density check.
+Spend is capped until scrap rate on this SKU is under 1.5%. Alternate casting RFQ is open.
+Risk level High until three consecutive heats pass without porosity escapes.
+
+---
+
+Vendor ID: VND-1008
+Vendor name: Bright Labels
+
+Description (problem statement): Label adhesive failed humidity chamber on export cartons.
+
+Solution:
+Bright Labels switched adhesive grade and provided humidity test reports for the new stock.
+Warehouse will quarantine old label rolls. Only lots with certificate BRG-ADH-2 may be used.
+Vendor stays Low risk; packaging buyer keeps Bright Labels as primary for export SKUs.
+
+---
+
+Vendor ID: VND-1009
+Vendor name: ForgeWorks India
+
+Description (problem statement): Machined bracket tolerances drifted on OD after tool change.
+
+Solution:
+ForgeWorks India must lock tool-life counters and send first-article for every tool change.
+SQA will audit the shop once this quarter. Partial lots may ship only with 100% OD gauge.
+High risk until Cpk on critical dimensions is at least 1.33 for two months.
+
+---
+
+Vendor ID: VND-1010
+Vendor name: ClearPath Freight
+
+Description (problem statement): Missing temperature recorder on cold-chain spare parts lane.
+
+Solution:
+ClearPath Freight must use GPS + temperature loggers on every cold-chain consignment.
+Shipments without logger data are refused at gate. Contract addendum was signed last week.
+Medium risk until logger compliance hits 100% for eight consecutive weeks.
+
+---
+
+Vendor ID: VND-1011
+Vendor name: NanoTech Boards
+
+Description (problem statement): Firmware revision mismatch on control boards delayed FAT.
+
+Solution:
+NanoTech Boards will flash agreed firmware revision NTB-4.2.1 before packing and print it on the box label.
+Engineering rejects any board with older firmware. RMA turnaround target is 7 days.
+Medium risk until firmware escape rate is zero for one quarter.
+
+---
+
+Vendor ID: VND-1012
+Vendor name: GreenPack Solutions
+
+Description (problem statement): Corrugated flute strength below drop-test requirement.
+
+Solution:
+GreenPack Solutions upgraded board grade and shared ISTA drop-test results.
+Packaging engineering approved the new board for domestic SKUs first; export SKUs follow next month.
+Vendor remains Low risk preferred packaging partner for eco SKUs.
+
+---
+
+Vendor ID: VND-1013
+Vendor name: SteelArc Suppliers
+
+Description (problem statement): Coil width variance caused blanking scrap spikes.
+
+Solution:
+SteelArc Suppliers must hold width tolerance to ±0.5 mm and report SPC with each heat.
+Blanking cell scrap target is under 1.2%. Excess scrap charges apply per PO terms.
+Medium risk until width Cpk is sustained above 1.0 for 60 days.
+
+---
+
+Vendor ID: VND-1014
+Vendor name: QuickBolt Traders
+
+Description (problem statement): Counterfeit grade marking suspected on a bolt lot.
+
+Solution:
+QuickBolt Traders is suspended for new POs. All open inventory is quarantined for PMI testing.
+Procurement escalated to legal and opened dual source with Orbit Fasteners and ForgeWorks.
+Risk remains High until investigation closes and ISO certificates are revalidated.
+
+---
+
+Vendor ID: VND-1015
+Vendor name: Skyline Couriers
+
+Description (problem statement): Missed line-side milk-run windows for kanban bins.
+
+Solution:
+Skyline Couriers must sync milk-run GPS ETA with the plant MES dock board.
+Two missed windows in a week trigger a temporary capacity cut and ClearPath backup.
+Medium risk until on-time milk-run rate exceeds 92% for six weeks.
+
+---

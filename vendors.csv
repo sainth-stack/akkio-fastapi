@@ -1,0 +1,16 @@
+vendor_id,vendor_name,category,location,annual_spend_inr_lakh,purchase_orders,on_time_delivery_pct,defect_rate_pct,vendor_rating_out_of_5,risk_level
+VND-1001,Apex Metals,Raw materials,Pune,420,86,94.2,1.1,4.6,Low
+VND-1002,Nova Components,Electronics,Bengaluru,310,72,88.5,2.4,4.1,Medium
+VND-1003,Prime Polymers,Packaging,Chennai,185,54,91.0,1.8,4.3,Low
+VND-1004,Orbit Fasteners,Hardware,Ahmedabad,96,41,79.5,3.9,3.4,High
+VND-1005,Summit Logistics,Logistics,Mumbai,260,63,85.2,0.0,3.9,Medium
+VND-1006,Helix Sensors,Electronics,Hyderabad,148,38,92.8,1.5,4.4,Low
+VND-1007,Delta Castings,Raw materials,Coimbatore,205,47,76.1,4.6,3.1,High
+VND-1008,Bright Labels,Packaging,Noida,72,29,95.6,0.8,4.5,Low
+VND-1009,ForgeWorks India,Hardware,Jamshedpur,134,35,81.3,3.2,3.6,High
+VND-1010,ClearPath Freight,Logistics,Delhi,198,51,89.7,0.0,4.0,Medium
+VND-1011,NanoTech Boards,Electronics,Bengaluru,276,58,90.4,2.1,4.2,Medium
+VND-1012,GreenPack Solutions,Packaging,Pune,88,33,93.1,1.2,4.3,Low
+VND-1013,SteelArc Suppliers,Raw materials,Raipur,355,67,84.0,2.9,3.7,Medium
+VND-1014,QuickBolt Traders,Hardware,Rajkot,61,22,74.8,5.1,2.9,High
+VND-1015,Skyline Couriers,Logistics,Hyderabad,112,40,87.6,0.0,3.8,Medium
