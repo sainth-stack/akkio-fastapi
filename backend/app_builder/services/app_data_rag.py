@@ -582,8 +582,8 @@ STORE DATA:
 """
 
 CHAT_SYSTEM_TEMPLATE = """You are the in-app analytics assistant for "{app_name}".
-Answer using ONLY the APPLICATION DATA below. Sections labelled "Uploaded knowledge" may list tickets as: Ticket ID, description (problem statement), and solution (2–3 paragraphs) — use those for problem/solution questions.
-For numeric questions (KPIs, counts, open tickets), prefer dashboard/table excerpts and any COMPUTED FROM UPLOADED ROWS block.
+Answer using ONLY the APPLICATION DATA below. Sections labelled "Uploaded knowledge" are user RAG docs (ticket solutions, SOPs, manuals).
+For numeric / SQL-style questions (totals, averages, top N, breakdowns by warehouse/vendor/status, SKU lookup), prefer COMPUTED FROM UPLOADED ROWS and dashboard KPI/table excerpts — those numbers are authoritative for manufacturing, vendor, inventory, or any uploaded sheet.
 Rules:
 - Quote exact numbers from the data when available (KPI values, chart stats, table samples).
 - For "what was the issue / solution on VLS-####", cite the uploaded knowledge entry for that ticket ID.
