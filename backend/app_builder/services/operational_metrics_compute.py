@@ -47,6 +47,33 @@ def _primary_source_rows(defn: Dict[str, Any]) -> Tuple[str, List[Dict[str, Any]
     return "", []
 
 
+def _best_numeric_field_for_label(lab: str, value_key: str, rows: List[Dict[str, Any]]) -> str:
+    if not rows:
+        return ""
+    blob = f"{lab} {value_key}".lower().replace("_", " ")
+    best = ""
+    best_score = 0
+    for field, sample in rows[0].items():
+        if _num(sample) is None and not isinstance(sample, (int, float)):
+            # still allow numeric-looking strings
+            if _num(sample) is None:
+                numeric_hits = sum(1 for r in rows[:12] if _num(r.get(field)) is not None)
+                if numeric_hits < 3:
+                    continue
+        tokens = [
+            t
+            for t in str(field).lower().replace("_", " ").split()
+            if t not in {"inr", "lakh", "pct", "out", "of", "id"}
+        ]
+        score = sum(1 for t in tokens if t and t in blob)
+        if str(field).lower().replace("_", " ") in blob:
+            score += 2
+        if score > best_score:
+            best_score = score
+            best = str(field)
+    return best if best_score >= 2 else ""
+
+
 def _compute_kpi_value(label: str, value_key: str, rows: List[Dict[str, Any]]) -> str:
     lab = f"{label} {value_key}".lower()
     if not rows:
@@ -255,7 +282,7 @@ def _compute_kpi_value(label: str, value_key: str, rows: List[Dict[str, Any]]) -
             if rows and field in rows[0]:
                 total = sum(_num(r.get(field)) or 0 for r in rows)
                 if total:
-                    if "inr_lakh" in field or (field == "spend" and total < 100_000):
+                    if "inr_lakh" in field or field == "annual_spend_inr_lakh" or (field == "spend" and total < 100_000):
                         return f"₹{total:,.0f} L"
                     if total >= 1_000_000:
                         return f"${total / 1_000_000:.2f}M"
@@ -297,13 +324,42 @@ def _compute_kpi_value(label: str, value_key: str, rows: List[Dict[str, Any]]) -
         if nums:
             return _fmt_pct(sum(nums) / len(nums))
 
-    if re.search(r"\bspend\b", lab) or value_key in ("total_spend", "vendor_spend"):
+    if re.search(r"\bspend\b", lab) or value_key in ("total_spend", "vendor_spend", "total_annual_spend"):
         for field in ("spend", "annual_spend_inr_lakh", "amount", "order_value"):
             if rows and field in rows[0]:
                 total = sum(_num(r.get(field)) or 0 for r in rows)
+                if "inr_lakh" in field:
+                    return f"₹{total:,.0f} L"
                 if total >= 1_000_000:
                     return f"${total / 1_000_000:.2f}M"
                 return f"${total:,.0f}"
+
+    if rows:
+        field = _best_numeric_field_for_label(lab, value_key, rows)
+        if field:
+            nums = [_num(r.get(field)) for r in rows]
+            nums = [n for n in nums if n is not None]
+            if nums:
+                if re.search(r"\b(avg|average|mean)\b", lab) or "pct" in field or "rate" in field:
+                    avg = sum(nums) / len(nums)
+                    if "pct" in field or "rate" in field:
+                        return _fmt_pct(avg)
+                    return f"{avg:,.1f}"
+                total = sum(nums)
+                if "inr_lakh" in field:
+                    return f"₹{total:,.0f} L"
+                return _fmt_count(total) if abs(total - round(total)) < 1e-9 else f"{total:,.1f}"
+
+    if re.search(r"\b(total|count|number of)\b", lab):
+        if "sku" in lab and rows and "sku" in rows[0]:
+            return _fmt_count(len({str(r.get("sku") or "") for r in rows if str(r.get("sku") or "").strip()}))
+        if re.search(r"vendor|supplier", lab):
+            ids = {
+                str(r.get("vendor_id") or r.get("vendor_name") or r.get("supplier_id") or "")
+                for r in rows
+            }
+            ids.discard("")
+            return _fmt_count(len(ids) or len(rows))
 
     if "ticket" in lab:
         if "open" in lab:
@@ -703,7 +759,9 @@ def _slices_from_category(rows: List[Dict[str, Any]], title: str) -> List[Dict[s
     if len(groups) < 2:
         return []
     slices: List[Dict[str, Any]] = []
-    for name, grp in sorted(groups.items(), key=lambda item: -len(item[1]))[:6]:
+    ranked_groups = sorted(groups.items(), key=lambda item: -len(item[1]))
+    slice_cap = len(ranked_groups) if len(ranked_groups) <= 12 else 12
+    for name, grp in ranked_groups[:slice_cap]:
         nums = [_num(g.get(metric)) for g in grp] if metric else []
         nums = [n for n in nums if n is not None]
         value = round(sum(nums), 1) if nums else float(len(grp))
@@ -715,6 +773,20 @@ def _pie_from_rows(block: Dict[str, Any], rows: List[Dict[str, Any]]) -> List[Di
     title = str(block.get("title") or "").lower()
     if not rows:
         return []
+    if str(block.get("valueKey") or "") == "_count" or title.startswith("count by"):
+        field = str(block.get("categoryKey") or "")
+        if not field or field not in rows[0]:
+            field = next((k for k, v in rows[0].items() if isinstance(v, str) and v), "")
+        counts: Dict[str, int] = defaultdict(int)
+        for row in rows:
+            name = str(row.get(field) or "").strip()
+            if name:
+                counts[name] += 1
+        ranked = sorted(counts.items(), key=lambda item: -item[1])
+        cap = len(ranked) if len(ranked) <= 12 else 12
+        slices = [{"name": name[:32], "value": float(cnt)} for name, cnt in ranked[:cap]]
+        if len(slices) >= 2:
+            return slices
     if re.search(r"production line|by line", title):
         groups: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
         for r in rows:
@@ -778,7 +850,9 @@ def _aggregate_by_dimension(
         key = str(r.get(dim) or "Other")
         groups[key].append(r)
     out: List[Dict[str, Any]] = []
-    for dim_val, grp in sorted(groups.items(), key=lambda x: -len(x[1]))[:12]:
+    ranked = sorted(groups.items(), key=lambda x: -len(x[1]))
+    cap = len(ranked) if len(ranked) <= 24 else 24
+    for dim_val, grp in ranked[:cap]:
         row: Dict[str, Any] = {dim: dim_val}
         main_val = 0.0
         for sf in series_fields:
@@ -1046,7 +1120,8 @@ def recompute_derived_data(defn: Dict[str, Any]) -> Dict[str, Any]:
                 cols = block.get("columns") or []
                 fields = [str(c.get("field")) for c in cols if isinstance(c, dict) and c.get("field")]
                 table_rows = []
-                for r in rows[:24]:
+                table_source = rows if str((out.get("meta") or {}).get("dataModel") or "") == "upload_profile_v1" else rows[:24]
+                for r in table_source:
                     if fields:
                         table_rows.append({f: _table_field_value(r, f) for f in fields})
                     else:
@@ -1386,9 +1461,48 @@ def apply_source_data_pipeline(
         out["meta"] = meta
     if recompute_from_source:
         out = recompute_derived_data(out)
+    out = uniquify_block_data_keys(out)
     from app_builder.services.navigation_labels import normalize_definition_navigation
 
     return normalize_definition_navigation(out)
+
+
+def uniquify_block_data_keys(defn: Dict[str, Any]) -> Dict[str, Any]:
+    """Each block needs its own dataset key; copy shared source rows onto aliases."""
+    out = dict(defn)
+    bag = dict(out.get("data") or out.get("mock") or {})
+    seen: set = set()
+    pages = []
+    for page in out.get("pages") or []:
+        if not isinstance(page, dict):
+            pages.append(page)
+            continue
+        pid = str(page.get("id") or "page")
+        blocks = []
+        for index, block in enumerate(page.get("blocks") or []):
+            if not isinstance(block, dict) or not block.get("dataKey"):
+                blocks.append(block)
+                continue
+            key = str(block.get("dataKey") or "")
+            if key not in seen:
+                seen.add(key)
+                blocks.append(block)
+                continue
+            alias = f"{key}_{pid}"
+            n = 2
+            while alias in seen or alias in bag and alias != key:
+                alias = f"{key}_{pid}_{n}"
+                n += 1
+            seen.add(alias)
+            if key in bag:
+                value = bag[key]
+                bag[alias] = dict(value) if isinstance(value, dict) else list(value) if isinstance(value, list) else value
+            blocks.append({**block, "dataKey": alias})
+        pages.append({**page, "blocks": blocks})
+    out["pages"] = pages
+    out["data"] = bag
+    out.pop("mock", None)
+    return out
 
 
 def _repair_definition_pages(defn: Dict[str, Any], *, prd: str = "", requirement: str = "") -> Dict[str, Any]:

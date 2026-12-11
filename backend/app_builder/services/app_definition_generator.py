@@ -132,6 +132,11 @@ _CAPABILITY_NOT_PAGE = re.compile(
     re.I,
 )
 
+_WIDGET_NOT_PAGE = re.compile(
+    r"^(kpis?|charts?|graphs?|tables?|filters?|widgets?|cards?)$",
+    re.I,
+)
+
 _RESERVED_SCREEN_IDS = frozenset(
     {"predict", "observability", "chat", "rag_chat", "llm", "tokens", "outputs", "model_cost"}
 )
@@ -144,6 +149,8 @@ def _is_plausible_app_page_name(name: str) -> bool:
     if not _is_nav_screen_title(n):
         return False
     if _CAPABILITY_NOT_PAGE.search(n):
+        return False
+    if _WIDGET_NOT_PAGE.match(n):
         return False
     if re.search(r"\bto track\b", n, re.I):
         return False
@@ -183,6 +190,30 @@ def _screens_from_parenthetical_list(text: str) -> List[Dict[str, str]]:
     return out
 
 
+def _screens_from_comma_page_list(text: str) -> List[Dict[str, str]]:
+    """Parse 'Dashboard, Analytics, Reports, RAG chat' style page lists."""
+    if not text:
+        return []
+    m = re.search(
+        r"\b((?:dashboard|overview|home)"
+        r"(?:\s*,\s*(?:and\s+)?[A-Za-z][A-Za-z0-9 /&-]{0,28}){1,8})",
+        text,
+        re.I,
+    )
+    if not m:
+        return []
+    parts = re.split(r",|\band\b", m.group(1))
+    out: List[Dict[str, str]] = []
+    for p in parts:
+        name = re.sub(r"^\d+[\).\s]+", "", p.strip())
+        name = name.strip(" .")
+        if not name:
+            continue
+        if _is_plausible_app_page_name(name):
+            out.append(_screen_dict(name))
+    return out if len(out) >= 2 else []
+
+
 def _screens_from_requirement_phrase(text: str) -> List[Dict[str, str]]:
     """Parse '… with dashboard, analytics and reports' style lists."""
     text = _normalize_prompt_text(text)
@@ -191,6 +222,9 @@ def _screens_from_requirement_phrase(text: str) -> List[Dict[str, str]]:
     numbered = _screens_from_numbered_prompt_list(text)
     if len(numbered) >= 2:
         return numbered
+    comma = _screens_from_comma_page_list(text)
+    if len(comma) >= 2:
+        return comma
     paren = _screens_from_parenthetical_list(text)
     if len(paren) >= 2:
         return paren
@@ -849,7 +883,10 @@ def finalize_app_definition(
         defn = normalize_app_definition_blocks(defn, prd=prd)
         defn = apply_dashboard_analytics_product_rules(defn, prd=prd, requirement=requirement)
         defn = apply_prompt_table_schema(defn, requirement=requirement, prd="")
-        defn = enforce_page_role_blocks(defn, prd=prd)
+        # Upload layout already binds KPIs/charts/tables to the sheet. Empty PRD
+        # intent would otherwise drop those widgets and cap KPI cards at 3.
+        if str(getattr(defn.meta, "dataModel", "") or "") != "upload_profile_v1":
+            defn = enforce_page_role_blocks(defn, prd=prd)
         defn = enforce_kpis_on_dashboard_only(defn, prd=prd, requirement=requirement)
         defn = strip_export_download_ui(defn)
         if re.search(r"\b(predict|forecast|rag|chat|assistant)\b", f"{requirement} {prd}", re.I):

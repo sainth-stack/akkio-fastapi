@@ -226,13 +226,86 @@ def _scaffold_pages(
     return pages, nav
 
 
+def _icon_for_page(page_id: str, title: str) -> str:
+    blob = f"{page_id} {title}".lower()
+    if "analytic" in blob:
+        return "Insights"
+    if "report" in blob:
+        return "Assessment"
+    if page_id == "data" or blob.strip() == "data":
+        return "TableChart"
+    if "predict" in blob:
+        return "TrendingUp"
+    if "observ" in blob:
+        return "Visibility"
+    return "Dashboard" if "dash" in blob or page_id == "dashboard" else "Article"
+
+
+def align_pages_to_prompt_screens(
+    defn: Dict[str, Any],
+    requirement: str = "",
+) -> Dict[str, Any]:
+    """Sidebar pages follow the screens named in the user prompt."""
+    from app_builder.services.app_definition_generator import extract_screens_from_plan
+
+    screens = extract_screens_from_plan(requirement=requirement or "")
+    if len(screens) < 2:
+        return defn
+
+    pages_in = [p for p in (defn.get("pages") or []) if isinstance(p, dict)]
+    by_id = {str(p.get("id") or ""): p for p in pages_in}
+    by_title = {str(p.get("title") or "").strip().lower(): p for p in pages_in}
+
+    aligned: List[Dict[str, Any]] = []
+    used: set = set()
+    for i, screen in enumerate(screens):
+        sid = str(screen.get("id") or "")
+        title = str(screen.get("title") or sid)
+        existing = by_id.get(sid) or by_title.get(title.lower())
+        if existing:
+            page = {**existing, "id": sid or existing.get("id"), "title": title}
+        else:
+            page = {
+                "id": sid,
+                "title": title,
+                "subtitle": title,
+                "blocks": [],
+            }
+        aligned.append(page)
+        used.add(str(page.get("id") or ""))
+
+    for extra_id in ("predict", "observability"):
+        extra = by_id.get(extra_id)
+        if extra and extra_id not in used:
+            aligned.append(extra)
+            used.add(extra_id)
+
+    nav = []
+    for i, page in enumerate(aligned):
+        pid = str(page.get("id") or f"page_{i}")
+        title = str(page.get("title") or pid)
+        nav.append(
+            {
+                "label": title,
+                "path": "/" if i == 0 else f"/{pid.replace('_', '-')}",
+                "icon": _icon_for_page(pid, title),
+                "pageId": pid,
+            }
+        )
+
+    out = dict(defn)
+    out["pages"] = aligned
+    out["navigation"] = nav
+    return out
+
+
 def _ensure_nav_and_secondary_pages(
     defn: Dict[str, Any],
     profile: Dict[str, Any],
     column_defs: List[Dict[str, Any]],
     requirement: str,
 ) -> Dict[str, Any]:
-    out = dict(defn)
+    out = align_pages_to_prompt_screens(defn, requirement)
     nav = list(out.get("navigation") or [])
     if not nav and out.get("pages"):
         out["navigation"] = [
@@ -339,7 +412,18 @@ def _enforce_upload_profile_layout(
         pid = str(page.get("id") or "")
         page_title = str(page.get("title") or "").lower()
 
-        if pid == "dashboard" or (not pid and "dashboard" in page_title):
+        is_home = pid == str((defn.get("pages") or [{}])[0].get("id") or "") if defn.get("pages") else False
+        has_dashboard = any(
+            isinstance(p, dict) and str(p.get("id") or "") == "dashboard"
+            for p in (defn.get("pages") or [])
+        )
+        if (
+            pid == "dashboard"
+            or (not pid and "dashboard" in page_title)
+            or "overview" in page_title
+            or page_title in ("home", "overview")
+            or (is_home and not has_dashboard and "analytic" not in page_title and "report" not in page_title)
+        ):
             new_pages.append(
                 {
                     **page,
@@ -357,7 +441,18 @@ def _enforce_upload_profile_layout(
         elif pid == "data":
             new_pages.append({**page, "blocks": [table_block]})
         elif pid in ("reports",) or "report" in page_title:
-            blocks = list(analytics_charts[:2]) if analytics_charts else list(dash_charts[:1])
+            src = list(analytics_charts[:2]) if analytics_charts else list(dash_charts[:1])
+            blocks = []
+            for block in src:
+                nb = dict(block)
+                dk = str(nb.get("dataKey") or "chart")
+                nb["dataKey"] = (
+                    dk.replace("chart_analytics_", "chart_reports_")
+                    .replace("chart_dashboard_", "chart_reports_")
+                )
+                if nb["dataKey"] == dk:
+                    nb["dataKey"] = f"chart_reports_{dk}"
+                blocks.append(nb)
             if blocks:
                 new_pages.append({**page, "blocks": blocks})
             else:
@@ -369,6 +464,8 @@ def _enforce_upload_profile_layout(
                 if isinstance(b, dict)
                 and b.get("type") not in ("lineChart", "barChart", "pieChart", "kpiRow")
             ]
+            if not kept:
+                kept = [{**table_block, "dataKey": f"table_{pid or 'page'}"}]
             new_pages.append({**page, "blocks": kept})
 
     out = dict(defn)
@@ -458,8 +555,41 @@ def _enforce_support_upload_layout(
                     ],
                 }
             )
+        elif pid in ("reports",) or "report" in str(page.get("title") or "").lower():
+            blocks = []
+            for block in list(analytics_charts[:2]) or list(dash_charts[:1]):
+                nb = dict(block)
+                dk = str(nb.get("dataKey") or "chart")
+                nb["dataKey"] = dk.replace("chart_analytics_", "chart_reports_").replace(
+                    "chart_dashboard_", "chart_reports_"
+                )
+                if nb["dataKey"] == dk:
+                    nb["dataKey"] = f"chart_reports_{dk}"
+                blocks.append(nb)
+            if not blocks:
+                blocks = [
+                    {
+                        "type": "dataTable",
+                        "title": "Source data",
+                        "dataKey": "table_reports",
+                        "columns": column_defs,
+                        "searchable": True,
+                    }
+                ]
+            new_pages.append({**page, "blocks": blocks})
         else:
-            new_pages.append(page)
+            kept = [b for b in (page.get("blocks") or []) if isinstance(b, dict)]
+            if not kept and pid not in ("predict", "observability"):
+                kept = [
+                    {
+                        "type": "dataTable",
+                        "title": "Source data",
+                        "dataKey": f"table_{pid or 'page'}",
+                        "columns": column_defs,
+                        "searchable": True,
+                    }
+                ]
+            new_pages.append({**page, "blocks": kept or page.get("blocks") or []})
     out = dict(defn)
     out["pages"] = new_pages
     return out
@@ -539,11 +669,13 @@ def apply_upload_driven_app(
     ]
     out["meta"] = meta
 
+    out = align_pages_to_prompt_screens(out, requirement)
     pages = out.get("pages") or []
     if not pages:
         scaffolded_pages, nav = _scaffold_pages(profile, typed_cols, requirement)
         out["pages"] = scaffolded_pages
         out["navigation"] = nav
+        out = align_pages_to_prompt_screens(out, requirement)
     else:
         if is_support_ticket_profile(profile):
             out = _enforce_support_upload_layout(

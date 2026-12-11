@@ -145,7 +145,7 @@ def merge_prompt_labels_onto_canonical(
                     used.add(idx)
                     break
 
-        if chosen == default_label and prompt_labels:
+        if chosen == default_label and prompt_labels and not pattern:
             best_idx = -1
             best_score = 0
             norm_def = re.sub(r"[^a-z0-9]+", " ", default_label.lower()).split()
@@ -173,6 +173,19 @@ def merge_prompt_labels_onto_canonical(
             break
         out.append({"label": pl, "valueKey": vk, "color": _COLORS[len(out) % len(_COLORS)]})
 
+    if prompt_labels:
+        wanted = [prompt_labels[i] for i in range(len(prompt_labels)) if i in used]
+        if len(wanted) >= 2:
+            by_label = {str(item.get("label") or ""): item for item in out}
+            ordered = [by_label[label] for label in wanted if label in by_label]
+            extras = [
+                item
+                for item in out
+                if str(item.get("label") or "") not in set(wanted)
+                and str(item.get("label") or "") in prompt_labels
+            ]
+            if ordered:
+                return ordered + extras
     return out
 
 

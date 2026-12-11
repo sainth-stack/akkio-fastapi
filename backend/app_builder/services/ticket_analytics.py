@@ -294,6 +294,20 @@ def apply_support_derived_data(
                 bag[dk] = rows
             elif dk in bag:
                 continue
+            elif block.get("type") in ("lineChart", "barChart", "pieChart") and dk:
+                suffix = dk
+                for prefix in ("chart_reports_", "chart_dashboard_", "chart_analytics_", "chart_data_"):
+                    if dk.startswith(prefix):
+                        suffix = dk[len(prefix):]
+                        break
+                for candidate in (
+                    f"chart_analytics_{suffix}",
+                    f"chart_dashboard_{suffix}",
+                    dk.replace("chart_reports_", "chart_analytics_"),
+                ):
+                    if candidate in bag and isinstance(bag.get(candidate), list):
+                        bag[dk] = list(bag[candidate])
+                        break
     out["data"] = bag
     return out
 
