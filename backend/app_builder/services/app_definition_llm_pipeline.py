@@ -222,6 +222,8 @@ Suggested screens:
     shell: Optional[AppShellPlan] = await _llm_validated(
         llm, _SHELL_SYSTEM, shell_user, AppShellPlan, "app_shell"
     )
+    if isinstance(shell, AppShellPlan) and not (shell.appName or "").strip():
+        shell = shell.model_copy(update={"appName": display_for_shell or "Workspace"})
     if shell is None:
         if screens:
             logger.warning(
@@ -343,6 +345,13 @@ UI/UX excerpt:
         )
 
         def _finalize_blocks(raw: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+            # When the page section does not list widgets, keep the LLM names and keys.
+            if _page_has_visible_widgets(raw) > 0 and not re.search(
+                r"\*\*\s*(KPIs?|Charts?|Table columns|Columns)\s*:",
+                section or "",
+                re.I,
+            ):
+                return [b for b in raw if isinstance(b, dict)]
             shaped = apply_layout_intent_to_blocks(
                 raw, page_intent, page_id=outline.id, title=outline.title
             )
@@ -460,10 +469,22 @@ PRD:
             )
             blocks_plan = _plan_from_prd()
 
-        if on_progress:
-            await on_progress(f"LLM phase 3/3: datasets for «{outline.title}»…")
+        # When the user attached a CSV/Excel upload, finalize + upload pipeline fills
+        # KPIs/charts/tables from those rows. Do not fail the run because the LLM
+        # left kpis_dashboard / source_uploaded_template empty in PageDataPlan.
+        upload = plan_json.get("source_upload") if isinstance(plan_json, dict) else None
+        has_upload = isinstance(upload, dict) and bool(upload.get("rows"))
 
-        data_user = f"""Page: {outline.title} ({outline.id})
+        if has_upload:
+            if on_progress:
+                await on_progress(
+                    f"Skipping LLM sample data for «{outline.title}» — using uploaded rows…"
+                )
+        else:
+            if on_progress:
+                await on_progress(f"LLM phase 3/3: datasets for «{outline.title}»…")
+
+            data_user = f"""Page: {outline.title} ({outline.id})
 Domain guard: {_domain_guard}
 
 User requirement — every label, number, and row must come from THIS business:
@@ -480,38 +501,38 @@ Rules:
 - If the domain guard says NOT maintenance, then table rows must NOT contain work_order_id, machine, CNC Mill, Conveyor A, Hydraulic Press, WO-24000, downtime_hours, mtbf_hours, or mttr_hours.
 - Use realistic names for the actual domain: SKU codes, vendor names, warehouse codes, inspection lot IDs, supplier names, purchase order numbers — whatever the requirement describes.
 """
-        from app_builder.services.generated_data_validation import GeneratedDataValidationError, validate_page_data
+            from app_builder.services.generated_data_validation import GeneratedDataValidationError, validate_page_data
 
-        data_error = ""
-        for data_attempt in range(3):
-            data_plan: Optional[PageDataPlan] = await _llm_validated(
-                llm, _DATA_SYSTEM, data_user + (f"\nRepair these errors: {data_error}" if data_error else ""),
-                PageDataPlan, f"page_data_{outline.id}_{data_attempt}",
-            )
-            try:
-                if data_plan is None:
-                    raise GeneratedDataValidationError(f"No valid data returned for {outline.id}")
-                validate_page_data(blocks_plan.blocks, data_plan.data, outline.id)
-                if set(mock).intersection(data_plan.data):
-                    raise GeneratedDataValidationError(f"Dataset keys reused across pages: {set(mock).intersection(data_plan.data)}")
-            except GeneratedDataValidationError as exc:
-                data_error = str(exc)
-                if data_attempt == 2:
-                    logger.warning(
-                        "[app_definition_llm] data LLM exhausted for %s — block-driven synthesis",
-                        outline.id,
-                    )
-                    mock.update(
-                        _synthesize_page_mock(
-                            blocks_plan.blocks,
-                            page_id=outline.id,
-                            existing_mock=mock,
+            data_error = ""
+            for data_attempt in range(3):
+                data_plan: Optional[PageDataPlan] = await _llm_validated(
+                    llm, _DATA_SYSTEM, data_user + (f"\nRepair these errors: {data_error}" if data_error else ""),
+                    PageDataPlan, f"page_data_{outline.id}_{data_attempt}",
+                )
+                try:
+                    if data_plan is None:
+                        raise GeneratedDataValidationError(f"No valid data returned for {outline.id}")
+                    validate_page_data(blocks_plan.blocks, data_plan.data, outline.id)
+                    if set(mock).intersection(data_plan.data):
+                        raise GeneratedDataValidationError(f"Dataset keys reused across pages: {set(mock).intersection(data_plan.data)}")
+                except GeneratedDataValidationError as exc:
+                    data_error = str(exc)
+                    if data_attempt == 2:
+                        logger.warning(
+                            "[app_definition_llm] data LLM exhausted for %s — block-driven synthesis",
+                            outline.id,
                         )
-                    )
+                        mock.update(
+                            _synthesize_page_mock(
+                                blocks_plan.blocks,
+                                page_id=outline.id,
+                                existing_mock=mock,
+                            )
+                        )
+                        break
+                else:
+                    mock.update(data_plan.data)
                     break
-            else:
-                mock.update(data_plan.data)
-                break
 
         pages.append(
             PageDef(

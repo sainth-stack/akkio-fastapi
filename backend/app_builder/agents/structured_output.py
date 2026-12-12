@@ -21,6 +21,54 @@ T = TypeVar("T", bound=BaseModel)
 # JSON extraction from LLM text
 # ---------------------------------------------------------------------------
 
+def _unwrap_llm_payload(data: Any, schema: Type[T]) -> Any:
+    """Accept names, keys, and values even when the model wraps them in a schema name."""
+    if not isinstance(data, dict):
+        return data
+    name = getattr(schema, "__name__", "")
+    wrappers = {
+        "PageBlocksPlan": ("pageBlocksPlan", "page_blocks_plan", "pageBlocks", "page_blocks"),
+        "PageDataPlan": ("pageDataPlan", "page_data_plan", "pageData", "page_data"),
+        "AppShellPlan": ("appShellPlan", "app_shell_plan", "appShell", "shell"),
+        "AppDefinitionGen": ("appDefinitionGen", "appDefinition", "app_definition"),
+    }
+    for key in wrappers.get(name, ()):
+        inner = data.get(key)
+        if isinstance(inner, list) and name == "PageBlocksPlan":
+            data = {"blocks": inner}
+            break
+        if isinstance(inner, dict):
+            merged = dict(inner)
+            for extra_key, extra_val in data.items():
+                if extra_key != key and extra_key not in merged:
+                    merged[extra_key] = extra_val
+            data = merged
+            break
+    if name == "PageBlocksPlan" and not isinstance(data.get("blocks"), list):
+        for value in data.values():
+            if isinstance(value, list):
+                data = {**data, "blocks": value}
+                break
+    if name == "PageDataPlan" and not isinstance(data.get("data"), dict):
+        for key, value in data.items():
+            if isinstance(value, dict) and key != "data":
+                data = {**data, "data": value}
+                break
+    if name == "AppShellPlan" and not str(data.get("appName") or "").strip():
+        data = {**data, "appName": str(data.get("title") or data.get("name") or "Workspace")}
+    if name == "AppShellPlan" and isinstance(data.get("navigation"), list):
+        navigation = []
+        for item in data["navigation"]:
+            if isinstance(item, dict) and not item.get("pageId"):
+                item = {
+                    **item,
+                    "pageId": item.get("page_id") or item.get("id") or item.get("page") or item.get("label") or "",
+                }
+            navigation.append(item)
+        data = {**data, "navigation": navigation}
+    return data
+
+
 def extract_json_block(text: str) -> Optional[str]:
     """
     Pull the first valid JSON object out of an LLM response.
@@ -93,6 +141,7 @@ async def extract_validated(
                 raise ValueError("No JSON object found in LLM response")
 
             data: Dict[str, Any] = json.loads(json_str)
+            data = _unwrap_llm_payload(data, schema)
             model_instance = schema(**data)
             logger.info("[structured_output] %s validated OK", label)
             return model_instance

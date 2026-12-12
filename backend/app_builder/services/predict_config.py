@@ -69,19 +69,37 @@ def _default_baseline(key: str, label: str = "") -> float:
     return 25.0
 
 
+def _kpi_number(defn: Dict[str, Any], key: str) -> float:
+    bag = defn.get("data") or defn.get("mock") or {}
+    if not isinstance(bag, dict):
+        return 0.0
+    raw = None
+    for name, value in bag.items():
+        if str(name).startswith("kpis_") and isinstance(value, dict) and key in value:
+            raw = value.get(key)
+            break
+    if raw in (None, ""):
+        return 0.0
+    from app_builder.services.synthetic_predict import _float
+
+    return float(_float(raw, 0.0) or 0.0)
+
+
 def resolve_predict_baseline(defn: Dict[str, Any], cfg: Dict[str, Any]) -> Dict[str, float]:
-    """Use stored baseline when present; otherwise (or when zero) average from source rows."""
+    """Use KPI values and source-column averages from the uploaded rows."""
     rows = _source_rows(defn)
     keys = [str(f.get("key") or "") for f in cfg.get("fields") or [] if isinstance(f, dict) and f.get("key")]
     stored = cfg.get("baseline") if isinstance(cfg.get("baseline"), dict) else {}
     out: Dict[str, float] = {}
     for key in keys:
-        raw = stored.get(key)
-        val = float(raw) if raw not in (None, "") else 0.0
-        if rows and (val == 0.0 or key not in stored):
-            avg = round(_avg_from_rows(rows, key), 4)
-            if avg:
-                val = avg
+        val = 0.0
+        if rows:
+            val = round(_avg_from_rows(rows, key), 4)
+        if not val:
+            val = _kpi_number(defn, key)
+        if not val:
+            raw = stored.get(key)
+            val = float(raw) if raw not in (None, "") else 0.0
         if val == 0.0:
             label = next(
                 (str(f.get("label") or "") for f in cfg.get("fields") or [] if str(f.get("key") or "") == key),
@@ -201,7 +219,7 @@ def build_predict_config(defn: Dict[str, Any]) -> Dict[str, Any]:
     for f in numeric_fields:
         key = str(f["key"])
         avg = round(_avg_from_rows(rows, key), 4) if rows else 0.0
-        baseline[key] = avg or _default_baseline(key, str(f.get("label") or ""))
+        baseline[key] = avg or _kpi_number(defn, key) or _default_baseline(key, str(f.get("label") or ""))
 
     return {
         "version": 1,
@@ -226,6 +244,8 @@ def _unit_for_field(field: str, header: str = "") -> str:
         return "%"
     if "hours" in blob or "mtbf" in blob or "mttr" in blob or "downtime" in blob:
         return "h"
-    if "price" in blob or "total" in blob or "revenue" in blob:
+    if "inr" in blob or "lakh" in blob or "annual spend" in blob:
+        return "₹ L"
+    if "price" in blob or "spend" in blob or "revenue" in blob or "cost" in blob:
         return "$"
     return ""

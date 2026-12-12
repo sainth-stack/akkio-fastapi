@@ -176,16 +176,69 @@ def generate_json_app_files(
 
     rag_upload = merged_plan.get("rag_upload") if isinstance(merged_plan, dict) else None
     if isinstance(rag_upload, dict) and str(rag_upload.get("text") or "").strip():
+        from app_builder.services.operational_metrics_compute import definition_with_synced_mock
         from app_builder.services.prompt_rag_upload import apply_rag_upload_to_definition
 
         definition = AppDefinition.model_validate(
-            apply_rag_upload_to_definition(definition.model_dump(mode="json"), rag_upload)
+            definition_with_synced_mock(
+                apply_rag_upload_to_definition(definition.model_dump(mode="json"), rag_upload)
+            )
         )
+
+    # Uploaded CSV is the single source of truth, but every block still needs a unique
+    # dataKey. Alias shared source_uploaded_template bindings before validation.
+    from app_builder.services.operational_metrics_compute import (
+        apply_source_data_pipeline,
+        definition_with_synced_mock,
+        uniquify_block_data_keys,
+    )
+    from app_builder.services.prompt_source_upload import apply_uploaded_source
+
+    dumped = definition.model_dump(mode="json")
+    upload = merged_plan.get("source_upload") if isinstance(merged_plan, dict) else None
+    if isinstance(upload, dict) and upload.get("rows"):
+        dumped = apply_uploaded_source(
+            dumped,
+            upload,
+            requirement=requirement or "",
+            prd=prd_text or "",
+        )
+        dumped = apply_source_data_pipeline(
+            dumped,
+            requirement=requirement or "",
+            prd=prd_text or "",
+            seed_if_empty=False,
+            recompute_from_source=True,
+        )
+    else:
+        # Fill any block dataKeys the LLM referenced but left empty.
+        from app_builder.services.generic_dataset_builder import ensure_datasets_from_blocks
+
+        definition = ensure_datasets_from_blocks(
+            AppDefinition.model_validate(definition_with_synced_mock(dumped))
+        )
+        dumped = definition.model_dump(mode="json")
+
+    definition = AppDefinition.model_validate(
+        definition_with_synced_mock(uniquify_block_data_keys(dumped))
+    )
 
     if "llm" in str(definition.meta.generatedBy or "").lower():
         from app_builder.services.generated_data_validation import validate_generated_definition
 
-        validate_generated_definition(definition)
+        try:
+            validate_generated_definition(definition)
+        except Exception:
+            # Last chance: synthesize missing datasets from block metadata, then re-check.
+            from app_builder.services.generic_dataset_builder import ensure_datasets_from_blocks
+
+            definition = ensure_datasets_from_blocks(definition)
+            definition = AppDefinition.model_validate(
+                definition_with_synced_mock(
+                    uniquify_block_data_keys(definition.model_dump(mode="json"))
+                )
+            )
+            validate_generated_definition(definition)
 
     files = load_template_frontend_files()
 
@@ -338,15 +391,28 @@ async def run_json_app_codegen(
     upload = merged_plan.get("source_upload") if isinstance(merged_plan, dict) else None
     if isinstance(upload, dict) and upload.get("rows"):
         try:
+            from app_builder.services.operational_metrics_compute import (
+                apply_source_data_pipeline,
+                definition_with_synced_mock,
+                uniquify_block_data_keys,
+            )
             from app_builder.services.prompt_source_upload import apply_uploaded_source
 
+            dumped = apply_uploaded_source(
+                definition.model_dump(mode="json"),
+                upload,
+                requirement=requirement,
+                prd=prd_text or "",
+            )
+            dumped = apply_source_data_pipeline(
+                dumped,
+                requirement=requirement,
+                prd=prd_text or "",
+                seed_if_empty=False,
+                recompute_from_source=True,
+            )
             definition = AppDefinition.model_validate(
-                apply_uploaded_source(
-                    definition.model_dump(mode="json"),
-                    upload,
-                    requirement=requirement,
-                    prd=prd_text or "",
-                )
+                definition_with_synced_mock(uniquify_block_data_keys(dumped))
             )
         except Exception as exc:
             logger.warning("[json_app] uploaded source was not applied: %s", exc)
@@ -354,10 +420,15 @@ async def run_json_app_codegen(
     rag_upload = merged_plan.get("rag_upload") if isinstance(merged_plan, dict) else None
     if isinstance(rag_upload, dict) and str(rag_upload.get("text") or "").strip():
         try:
+            from app_builder.services.operational_metrics_compute import (
+                definition_with_synced_mock,
+                uniquify_block_data_keys,
+            )
             from app_builder.services.prompt_rag_upload import apply_rag_upload_to_definition
 
+            dumped = apply_rag_upload_to_definition(definition.model_dump(mode="json"), rag_upload)
             definition = AppDefinition.model_validate(
-                apply_rag_upload_to_definition(definition.model_dump(mode="json"), rag_upload)
+                definition_with_synced_mock(uniquify_block_data_keys(dumped))
             )
         except Exception as exc:
             logger.warning("[json_app] uploaded RAG document was not applied: %s", exc)

@@ -153,6 +153,22 @@ async def answer_app_chat(
         }
 
     from app_builder.services.app_data_query_agent import enrich_rag_with_query_context, try_compute_answer
+    from app_builder.services.prompt_rag_upload import answer_from_uploaded_rag
+
+    knowledge = answer_from_uploaded_rag(defn, last_user)
+    if knowledge:
+        from app_builder.services.llm_observability_store import build_observability_event
+
+        return {
+            "content": knowledge,
+            "observability": build_observability_event(
+                source="uploaded_rag",
+                model="rag/uploaded-document",
+                prompt=last_user,
+                output=knowledge,
+                llm_response_obj=None,
+            ),
+        }
 
     computed = try_compute_answer(defn, last_user)
     low_user = last_user.lower()

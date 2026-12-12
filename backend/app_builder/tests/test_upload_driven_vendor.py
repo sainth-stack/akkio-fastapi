@@ -81,6 +81,78 @@ class TestUploadDrivenVendor(unittest.TestCase):
         live = (updated.get("data") or {}).get(SOURCE_KEY) or []
         self.assertEqual(live[0].get("vendor_id"), "X-1")
 
+    def test_partial_llm_pages_get_data_analytics_predict(self):
+        """LLM often ships only scorecard + predict — upload pipeline must fill Data/Analytics."""
+        from app_builder.services.prompt_source_upload import apply_uploaded_source
+
+        columns, rows = self._load_vendor_csv()
+        upload = {"filename": "manufacturing_vendor_management.csv", "columns": columns, "rows": rows}
+        defn = {
+            "meta": {"appName": "Manufacturing Vendor", "domain": "manufacturing", "generatedBy": "llm"},
+            "navigation": [
+                {"label": "Dashboard", "path": "/", "pageId": "vendor_scorecard"},
+                {"label": "Predict", "path": "/predict", "pageId": "predict"},
+            ],
+            "pages": [
+                {
+                    "id": "vendor_scorecard",
+                    "title": "Vendor Scorecard",
+                    "blocks": [
+                        {
+                            "type": "kpiRow",
+                            "dataKey": "kpis_vendor_scorecard",
+                            "items": [{"label": "Records", "valueKey": "total_records"}],
+                        },
+                        {
+                            "type": "barChart",
+                            "title": "Spend",
+                            "dataKey": "chart_dashboard_by_vendor_name",
+                            "xAxisKey": "vendor_name",
+                            "series": [{"dataKey": "spend", "name": "Spend"}],
+                        },
+                        {
+                            "type": "dataTable",
+                            "title": "Uploaded data",
+                            "dataKey": "source_uploaded_template",
+                            "columns": [{"field": c, "header": c} for c in columns],
+                        },
+                    ],
+                },
+                {
+                    "id": "predict",
+                    "title": "Predict",
+                    "blocks": [{"type": "text", "content": "", "hidden": True}],
+                },
+            ],
+            "data": {},
+        }
+        req = (
+            "Build a manufacturing vendor management dashboard from the uploaded file. "
+            "Use only uploaded rows. KPIs, charts, full vendor table, Analytics, and Predict."
+        )
+        out = apply_uploaded_source(defn, upload, requirement=req)
+        ids = {str(p.get("id") or "") for p in out.get("pages") or [] if isinstance(p, dict)}
+        self.assertIn("vendor_scorecard", ids)
+        self.assertIn("data", ids)
+        self.assertIn("analytics", ids)
+        self.assertIn("predict", ids)
+        nav_ids = [str(n.get("pageId") or "") for n in out.get("navigation") or [] if isinstance(n, dict)]
+        self.assertEqual(nav_ids[0], "vendor_scorecard")
+        self.assertIn("data", nav_ids)
+        self.assertIn("analytics", nav_ids)
+        self.assertIn("predict", nav_ids)
+        analytics = next(p for p in out["pages"] if p.get("id") == "analytics")
+        self.assertTrue(
+            any(
+                isinstance(b, dict) and b.get("type") in ("barChart", "pieChart", "lineChart")
+                for b in analytics.get("blocks") or []
+            )
+        )
+        data_page = next(p for p in out["pages"] if p.get("id") == "data")
+        self.assertTrue(
+            any(isinstance(b, dict) and b.get("type") == "dataTable" for b in data_page.get("blocks") or [])
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

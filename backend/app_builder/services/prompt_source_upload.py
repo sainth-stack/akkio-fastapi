@@ -265,15 +265,24 @@ def apply_uploaded_source(
 
     used: set = set()
     fields = [_field_name(col, used, i) for i, col in enumerate(columns)]
-    column_defs = [{"field": field, "header": header, "type": "string"} for field, header in zip(fields, columns)]
+    def _display_header(header: str, field: str) -> str:
+        text = str(header or field or "").strip()
+        if not text or text == field or "_" in text:
+            return (text or field).replace("_", " ").strip().title()
+        return text
+
+    column_defs = [
+        {"field": field, "header": _display_header(header, field), "type": "string"}
+        for field, header in zip(fields, columns)
+    ]
     rows = _records_from_rows(columns, raw_rows)
     if not rows:
         return defn
 
     out = dict(defn)
     meta = dict(out.get("meta") or {})
-    meta["dataSource"] = str(meta.get("dataSource") or "upload")
-    meta.setdefault("dataTruth", "upload")
+    meta["dataSource"] = "upload"
+    meta["dataTruth"] = "upload"
     meta.setdefault("appName", "Uploaded data app")
     meta["uploadedFile"] = str(upload.get("filename") or "pasted-table.csv")
     if requirement:
@@ -302,6 +311,9 @@ def apply_uploaded_source(
         blocks = []
         for block in page.get("blocks") or []:
             if not isinstance(block, dict):
+                blocks.append(block)
+                continue
+            if str(block.get("type") or "") == "dataTable" and str(block.get("dataKey") or "").startswith("rag_"):
                 blocks.append(block)
                 continue
             if str(block.get("type") or "") == "dataTable":
@@ -367,13 +379,17 @@ def apply_uploaded_source(
         if not isinstance(page, dict):
             continue
         for block in page.get("blocks") or []:
-            if isinstance(block, dict) and block.get("type") == "dataTable":
+            if (
+                isinstance(block, dict)
+                and block.get("type") == "dataTable"
+                and not str(block.get("dataKey") or "").startswith("rag_")
+            ):
                 data[str(block.get("dataKey"))] = rows
     out["data"] = data
     out["mock"] = dict(data)
     meta = dict(out.get("meta") or {})
-    meta.setdefault("dataSource", "upload")
-    meta.setdefault("dataTruth", meta["dataSource"])
+    meta["dataSource"] = "upload"
+    meta["dataTruth"] = "upload"
     meta["sourceDatasets"] = [
         {
             "id": "uploaded_template",

@@ -299,25 +299,157 @@ def align_pages_to_prompt_screens(
     return out
 
 
+def _has_page(pages: List[Dict[str, Any]], page_id: str, *title_needles: str) -> bool:
+    needle = page_id.lower()
+    extras = tuple(t.lower() for t in title_needles)
+    for page in pages:
+        if not isinstance(page, dict):
+            continue
+        pid = str(page.get("id") or "").lower()
+        title = str(page.get("title") or "").lower()
+        if pid == needle or needle in title:
+            return True
+        if any(extra and extra in title for extra in extras):
+            return True
+    return False
+
+
+def _rebuild_upload_navigation(pages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Prefer Dashboard → Data → Analytics → Predict, then any other pages."""
+    by_id = {str(p.get("id") or ""): p for p in pages if isinstance(p, dict)}
+    preferred = []
+    for pid in ("dashboard", "data", "analytics", "predict", "observability"):
+        if pid in by_id:
+            preferred.append(pid)
+    # Treat first non-standard page as home/dashboard when "dashboard" id is absent.
+    if "dashboard" not in preferred and pages:
+        first_id = str(pages[0].get("id") or "") if isinstance(pages[0], dict) else ""
+        if first_id and first_id not in preferred:
+            preferred.insert(0, first_id)
+    rest = [
+        str(p.get("id") or "")
+        for p in pages
+        if isinstance(p, dict) and str(p.get("id") or "") not in preferred
+    ]
+    ordered_ids = [pid for pid in preferred + rest if pid]
+    nav: List[Dict[str, Any]] = []
+    for i, pid in enumerate(ordered_ids):
+        page = by_id.get(pid) or {}
+        title = str(page.get("title") or pid.replace("_", " ").title())
+        label = {
+            "dashboard": "Dashboard",
+            "data": "Data",
+            "analytics": "Analytics",
+            "predict": "Predict",
+            "observability": "Observability",
+        }.get(pid, title)
+        path = "/" if i == 0 else f"/{pid.replace('_', '-')}"
+        nav.append(
+            {
+                "label": label,
+                "path": path,
+                "icon": _icon_for_page(pid, title),
+                "pageId": pid,
+            }
+        )
+    return nav
+
+
 def _ensure_nav_and_secondary_pages(
     defn: Dict[str, Any],
     profile: Dict[str, Any],
     column_defs: List[Dict[str, Any]],
     requirement: str,
 ) -> Dict[str, Any]:
+    """Guarantee Data / Analytics / Predict exist for every upload-driven app."""
     out = align_pages_to_prompt_screens(defn, requirement)
-    nav = list(out.get("navigation") or [])
-    if not nav and out.get("pages"):
-        out["navigation"] = [
+    pages = [p for p in (out.get("pages") or []) if isinstance(p, dict)]
+    if not pages:
+        return out
+
+    include_predict = (
+        _wants_predict(requirement)
+        or len(profile.get("measures") or []) >= 2
+        or is_support_ticket_profile(profile)
+    )
+    if is_support_ticket_profile(profile):
+        dash_charts, analytics_charts = support_chart_blocks(profile)
+    else:
+        dash_charts = _chart_blocks_for_profile(profile, "dashboard")[:2]
+        analytics_charts = _chart_blocks_for_profile(profile, "analytics")
+
+    table_block = {
+        "type": "dataTable",
+        "title": "Source data",
+        "dataKey": SOURCE_KEY,
+        "columns": column_defs,
+        "searchable": True,
+    }
+
+    if not _has_page(pages, "data", "uploaded data", "source data"):
+        # Prefer a dedicated Data page even if the dashboard already shows a table.
+        pages.append(
             {
-                "label": str(p.get("title") or p.get("id") or "Page"),
-                "path": "/" if i == 0 else f"/{p.get('id')}",
-                "icon": "Dashboard" if i == 0 else "TableChart",
-                "pageId": str(p.get("id") or f"page_{i}"),
+                "id": "data",
+                "title": "Data",
+                "subtitle": "Uploaded rows",
+                "blocks": [dict(table_block)],
             }
-            for i, p in enumerate(out.get("pages") or [])
-            if isinstance(p, dict)
-        ]
+        )
+
+    if not _has_page(pages, "analytics", "analytic"):
+        blocks = list(analytics_charts) if analytics_charts else list(dash_charts)
+        if not blocks:
+            blocks = [
+                {
+                    "type": "barChart",
+                    "title": "Top values",
+                    "dataKey": "chart_analytics_top",
+                    "xAxisKey": profile.get("primaryLabel") or "name",
+                    "series": [
+                        {
+                            "dataKey": profile.get("primaryMeasure") or "value",
+                            "name": "Value",
+                        }
+                    ],
+                }
+            ]
+        pages.append(
+            {
+                "id": "analytics",
+                "title": "Analytics",
+                "subtitle": "Aggregates from source",
+                "blocks": blocks,
+            }
+        )
+
+    if include_predict and not _has_page(pages, "predict", "forecast", "what-if"):
+        pages.append(
+            {
+                "id": "predict",
+                "title": "Predict",
+                "subtitle": "What-if scenarios on numeric columns",
+                "blocks": [{"type": "text", "content": "", "hidden": True}],
+            }
+        )
+
+    nav = _rebuild_upload_navigation(pages)
+    by_id = {str(p.get("id") or ""): p for p in pages}
+    ordered_pages = []
+    seen = set()
+    for item in nav:
+        pid = str(item.get("pageId") or "")
+        page = by_id.get(pid)
+        if page and pid not in seen:
+            ordered_pages.append(page)
+            seen.add(pid)
+    for page in pages:
+        pid = str(page.get("id") or "")
+        if pid not in seen:
+            ordered_pages.append(page)
+            seen.add(pid)
+    out["pages"] = ordered_pages
+    out["navigation"] = nav
     return out
 
 
@@ -374,6 +506,102 @@ def _dashboard_kpi_items_for_upload(
     return _kpi_items_for_profile(profile)
 
 
+_KPI_COLORS = ("primary", "success", "warning", "error", "info", "default")
+
+
+def _llm_kpi_items(page: Dict[str, Any]) -> tuple[List[Dict[str, Any]], str]:
+    """Keep KPI names and keys the model generated for this page."""
+    for block in page.get("blocks") or []:
+        if not isinstance(block, dict) or block.get("type") != "kpiRow":
+            continue
+        items: List[Dict[str, Any]] = []
+        for i, item in enumerate(block.get("items") or []):
+            if not isinstance(item, dict):
+                continue
+            label = str(item.get("label") or "").strip()
+            if not label:
+                continue
+            key = str(item.get("valueKey") or "").strip() or re.sub(r"[^a-z0-9]+", "_", label.lower()).strip("_")
+            color = str(item.get("color") or "")
+            items.append(
+                {
+                    "label": label,
+                    "valueKey": key or f"metric_{i}",
+                    "color": color if color in _KPI_COLORS else _KPI_COLORS[i % len(_KPI_COLORS)],
+                }
+            )
+        if items:
+            return items[:8], str(block.get("dataKey") or "kpis_dashboard")
+    return [], ""
+
+
+def _column_fields(column_defs: List[Dict[str, Any]]) -> List[str]:
+    return [str(c.get("field") or "") for c in column_defs if isinstance(c, dict) and c.get("field")]
+
+
+def _bind_upload_chart(
+    block: Dict[str, Any],
+    profile: Dict[str, Any],
+    column_defs: List[Dict[str, Any]],
+    page_id: str,
+    index: int,
+) -> Dict[str, Any]:
+    """Keep the model chart name and key, and point series at uploaded columns."""
+    fields = set(_column_fields(column_defs))
+    label = str(profile.get("primaryLabel") or "")
+    category = str(profile.get("primaryCategory") or "")
+    measure = str(profile.get("primaryMeasure") or "")
+    out = dict(block)
+    out["dataKey"] = str(out.get("dataKey") or f"chart_{page_id}_{index}")
+    if out.get("type") == "pieChart":
+        cat = str(out.get("categoryKey") or "")
+        if cat not in fields:
+            out["categoryKey"] = category or label
+        val = str(out.get("valueKey") or "")
+        if val not in fields and val != "_count":
+            out["valueKey"] = measure or "_count"
+        return out
+    x_key = str(out.get("xAxisKey") or "")
+    if x_key not in fields:
+        out["xAxisKey"] = label or category or x_key or "name"
+    series = []
+    for item in out.get("series") or []:
+        if not isinstance(item, dict):
+            continue
+        key = str(item.get("dataKey") or "")
+        if key not in fields:
+            key = measure or key or "value"
+        series.append({**item, "dataKey": key, "name": item.get("name") or key.replace("_", " ").title()})
+    if not series and measure:
+        series = [{"dataKey": measure, "name": measure.replace("_", " ").title()}]
+    out["series"] = series
+    return out
+
+
+def _bind_upload_table(
+    block: Dict[str, Any],
+    column_defs: List[Dict[str, Any]],
+    data_key: str,
+) -> Dict[str, Any]:
+    """Show uploaded columns, keeping headers the model named for matching fields."""
+    headers = {}
+    for col in block.get("columns") or []:
+        if isinstance(col, dict) and col.get("field") and col.get("header"):
+            headers[str(col.get("field"))] = str(col.get("header"))
+    columns = [
+        {**col, "header": headers.get(str(col.get("field")), col.get("header"))}
+        for col in column_defs
+    ]
+    return {
+        **block,
+        "type": "dataTable",
+        "dataKey": str(block.get("dataKey") or data_key),
+        "columns": columns,
+        "searchable": True,
+        "title": block.get("title") or "Uploaded data",
+    }
+
+
 def _enforce_upload_profile_layout(
     defn: Dict[str, Any],
     profile: Dict[str, Any],
@@ -424,46 +652,89 @@ def _enforce_upload_profile_layout(
             or page_title in ("home", "overview")
             or (is_home and not has_dashboard and "analytic" not in page_title and "report" not in page_title)
         ):
+            llm_items, llm_key = _llm_kpi_items(page)
+            items = list(llm_items or kpi_items)
+            have = {str(item.get("label") or "").strip().lower() for item in items}
+            for extra in kpi_items:
+                label = str(extra.get("label") or "").strip()
+                if label and label.lower() not in have:
+                    items.append(extra)
+                    have.add(label.lower())
+            items = items[:8]
+            charts = [
+                _bind_upload_chart(b, profile, column_defs, pid or "dashboard", i)
+                for i, b in enumerate(page.get("blocks") or [])
+                if isinstance(b, dict) and b.get("type") in ("lineChart", "barChart", "pieChart")
+            ]
+            tables = [
+                _bind_upload_table(b, column_defs, SOURCE_KEY)
+                for b in page.get("blocks") or []
+                if isinstance(b, dict) and b.get("type") == "dataTable"
+            ]
             new_pages.append(
                 {
                     **page,
                     "id": pid or "dashboard",
                     "blocks": [
-                        {"type": "kpiRow", "dataKey": kpi_data_key, "items": kpi_items},
-                        *dash_charts,
-                        table_block,
+                        {"type": "kpiRow", "dataKey": llm_key or kpi_data_key, "items": items},
+                        *(charts or dash_charts),
+                        *(tables or [table_block]),
                     ],
                 }
             )
         elif pid == "analytics" or "analytic" in page_title:
-            blocks = list(analytics_charts) if analytics_charts else list(dash_charts)
+            charts = [
+                _bind_upload_chart(b, profile, column_defs, pid or "analytics", i)
+                for i, b in enumerate(page.get("blocks") or [])
+                if isinstance(b, dict) and b.get("type") in ("lineChart", "barChart", "pieChart")
+            ]
+            blocks = charts or (list(analytics_charts) if analytics_charts else list(dash_charts))
             new_pages.append({**page, "blocks": blocks})
         elif pid == "data":
-            new_pages.append({**page, "blocks": [table_block]})
-        elif pid in ("reports",) or "report" in page_title:
-            src = list(analytics_charts[:2]) if analytics_charts else list(dash_charts[:1])
-            blocks = []
-            for block in src:
-                nb = dict(block)
-                dk = str(nb.get("dataKey") or "chart")
-                nb["dataKey"] = (
-                    dk.replace("chart_analytics_", "chart_reports_")
-                    .replace("chart_dashboard_", "chart_reports_")
-                )
-                if nb["dataKey"] == dk:
-                    nb["dataKey"] = f"chart_reports_{dk}"
-                blocks.append(nb)
-            if blocks:
-                new_pages.append({**page, "blocks": blocks})
-            else:
-                new_pages.append({**page, "blocks": [table_block]})
-        else:
-            kept = [
-                b
+            tables = [
+                _bind_upload_table(b, column_defs, SOURCE_KEY)
                 for b in page.get("blocks") or []
-                if isinstance(b, dict)
-                and b.get("type") not in ("lineChart", "barChart", "pieChart", "kpiRow")
+                if isinstance(b, dict) and b.get("type") == "dataTable"
             ]
+            new_pages.append({**page, "blocks": tables or [table_block]})
+        elif pid in ("reports",) or "report" in page_title:
+            charts = [
+                _bind_upload_chart(b, profile, column_defs, pid or "reports", i)
+                for i, b in enumerate(page.get("blocks") or [])
+                if isinstance(b, dict) and b.get("type") in ("lineChart", "barChart", "pieChart")
+            ]
+            if charts:
+                new_pages.append({**page, "blocks": charts})
+            else:
+                src = list(analytics_charts[:2]) if analytics_charts else list(dash_charts[:1])
+                blocks = []
+                for block in src:
+                    nb = dict(block)
+                    dk = str(nb.get("dataKey") or "chart")
+                    nb["dataKey"] = (
+                        dk.replace("chart_analytics_", "chart_reports_")
+                        .replace("chart_dashboard_", "chart_reports_")
+                    )
+                    if nb["dataKey"] == dk:
+                        nb["dataKey"] = f"chart_reports_{dk}"
+                    blocks.append(nb)
+                if blocks:
+                    new_pages.append({**page, "blocks": blocks})
+                else:
+                    new_pages.append({**page, "blocks": [table_block]})
+        else:
+            kept = []
+            for b in page.get("blocks") or []:
+                if not isinstance(b, dict):
+                    continue
+                if b.get("type") == "kpiRow":
+                    continue
+                if b.get("type") in ("lineChart", "barChart", "pieChart"):
+                    kept.append(_bind_upload_chart(b, profile, column_defs, pid or "page", len(kept)))
+                elif b.get("type") == "dataTable":
+                    kept.append(_bind_upload_table(b, column_defs, f"table_{pid or 'page'}"))
+                else:
+                    kept.append(b)
             if not kept:
                 kept = [{**table_block, "dataKey": f"table_{pid or 'page'}"}]
             new_pages.append({**page, "blocks": kept})

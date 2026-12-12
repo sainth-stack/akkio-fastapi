@@ -773,6 +773,20 @@ def _pie_from_rows(block: Dict[str, Any], rows: List[Dict[str, Any]]) -> List[Di
     title = str(block.get("title") or "").lower()
     if not rows:
         return []
+    category_key = str(block.get("categoryKey") or "")
+    value_key = str(block.get("valueKey") or "")
+    if category_key and category_key in rows[0] and value_key != "_count":
+        groups: Dict[str, float] = defaultdict(float)
+        for row in rows:
+            name = str(row.get(category_key) or "").strip()
+            if not name:
+                continue
+            amount = _num(row.get(value_key)) if value_key and value_key in row else 1.0
+            groups[name] += float(amount or 0)
+        ranked = sorted(groups.items(), key=lambda item: -item[1])
+        slices = [{"name": name[:32], "value": round(val, 1)} for name, val in ranked[:12]]
+        if len(slices) >= 2:
+            return slices
     if str(block.get("valueKey") or "") == "_count" or title.startswith("count by"):
         field = str(block.get("categoryKey") or "")
         if not field or field not in rows[0]:
@@ -956,7 +970,11 @@ def _seed_source_rows_in_bag(defn: Dict[str, Any], *, project_id: str = "") -> D
     seed_salt = ensure_definition_seed_salt(out, project_id=project_id)
     bag = dict(out.get("data") or out.get("mock") or {})
     meta = dict(out.get("meta") or {})
-    user_uploaded = str(meta.get("dataSource") or "").lower() in {"upload", "prompt"}
+    user_uploaded = (
+        str(meta.get("dataSource") or "").lower() in {"upload", "prompt"}
+        or str(meta.get("dataTruth") or "").lower() in {"upload", "prompt"}
+        or str(meta.get("dataModel") or "") == "upload_profile_v1"
+    )
     changed = False
     for ds in get_source_datasets(out):
         if not isinstance(ds, dict):
@@ -1045,7 +1063,11 @@ def recompute_derived_data(defn: Dict[str, Any]) -> Dict[str, Any]:
             out["data"] = bag
             out.pop("mock", None)
             return out
-    uploaded = str((out.get("meta") or {}).get("dataSource") or "") == "upload"
+    uploaded = (
+        str((out.get("meta") or {}).get("dataSource") or "") == "upload"
+        or str((out.get("meta") or {}).get("dataTruth") or "") == "upload"
+        or str((out.get("meta") or {}).get("dataModel") or "") == "upload_profile_v1"
+    )
     if not uploaded:
         for key, val in list(bag.items()):
             if isinstance(val, list) and val and isinstance(val[0], dict):
@@ -1116,6 +1138,9 @@ def recompute_derived_data(defn: Dict[str, Any]) -> Dict[str, Any]:
                 bag[dk] = bundle
                 continue
 
+            if btype == "dataTable" and dk.startswith("rag_"):
+                continue
+
             if btype == "dataTable":
                 cols = block.get("columns") or []
                 fields = [str(c.get("field")) for c in cols if isinstance(c, dict) and c.get("field")]
@@ -1135,9 +1160,30 @@ def recompute_derived_data(defn: Dict[str, Any]) -> Dict[str, Any]:
                 if not series_keys:
                     series_keys = ["value"]
                 smap = _series_source_map(block, sample)
+                if re.search(r"\bcount\b", str(block.get("title") or ""), re.I):
+                    smap = {key: _COUNT_METRIC for key in series_keys}
                 x_field = _chart_x_field(block, sample)
+                title_l = str(block.get("title") or "").lower()
+                if "risk" in title_l and "risk_level" in sample:
+                    x_field = "risk_level"
+                elif "category" in title_l and "category" in sample:
+                    x_field = "category"
                 if x_field in sample and x_field not in ("period", "date"):
                     bag[dk] = _aggregate_by_dimension(rows, x_field, series_keys, smap)
+                    if re.search(r"inventory value|stock value", title_l) and (
+                        "quantity_on_hand" in sample or "on_hand" in sample
+                    ):
+                        valued = []
+                        grouped: Dict[str, float] = defaultdict(float)
+                        for src_row in rows:
+                            grouped[str(src_row.get(x_field) or "Other")] += (
+                                (_num(src_row.get("quantity_on_hand")) or _num(src_row.get("on_hand")) or 0)
+                                * (_num(src_row.get("unit_cost")) or _num(src_row.get("unit_price")) or 0)
+                            )
+                        for point in bag[dk]:
+                            label = str(point.get(x_field) or "")
+                            valued.append({**point, **{key: round(grouped.get(label, 0.0), 2) for key in series_keys}})
+                        bag[dk] = valued
                     block["xAxisKey"] = x_field
                 else:
                     bag[dk] = _aggregate_line_rows(
@@ -1248,7 +1294,11 @@ def _refresh_display_from_shared_rows(defn: Dict[str, Any]) -> Dict[str, Any]:
     """KPIs, charts, tables, and the download all read one row set from 2025–2026."""
     out = dict(defn)
     bag = dict(out.get("data") or {})
-    uploaded = str((out.get("meta") or {}).get("dataSource") or "") == "upload"
+    uploaded = (
+        str((out.get("meta") or {}).get("dataSource") or "") == "upload"
+        or str((out.get("meta") or {}).get("dataTruth") or "") == "upload"
+        or str((out.get("meta") or {}).get("dataModel") or "") == "upload_profile_v1"
+    )
     if not uploaded:
         for key, val in list(bag.items()):
             if isinstance(val, list) and val and isinstance(val[0], dict):
@@ -1350,12 +1400,15 @@ def apply_source_data_pipeline(
         out, requirement = apply_prompt_embedded_table(out, requirement or "")
     llm_authored = _llm_authored_definition(out)
     meta_after = out.get("meta") if isinstance(out.get("meta"), dict) else {}
-    prompt_data = str(meta_after.get("dataSource") or "").lower() in {"upload", "prompt"}
+    prompt_data = (
+        str(meta_after.get("dataSource") or "").lower() in {"upload", "prompt"}
+        or str(meta_after.get("dataTruth") or "").lower() in {"upload", "prompt"}
+        or str(meta_after.get("dataModel") or "") == "upload_profile_v1"
+    )
     if llm_authored and not prompt_data:
         from app_builder.services.generated_data_validation import validate_generated_definition
         from app_builder.services.predict_config import attach_predict_config
 
-        validate_generated_definition(out)
         from app_builder.services.source_dataset_planner import align_llm_tables_to_canonical_source
 
         out = align_llm_tables_to_canonical_source(
@@ -1378,6 +1431,8 @@ def apply_source_data_pipeline(
         out["data"] = dict(out.get("data") or out.get("mock") or {})
         out.pop("mock", None)
         out = _refresh_display_from_shared_rows(out)
+        out = uniquify_block_data_keys(out)
+        validate_generated_definition(out)
         from app_builder.services.navigation_labels import normalize_definition_navigation
 
         return attach_predict_config(normalize_definition_navigation(out))
@@ -1385,7 +1440,11 @@ def apply_source_data_pipeline(
         seed_if_empty = False
     # A file attached to the prompt already declares the columns. Inferring a
     # domain schema here would drop those rows before charts and download run.
-    keep_upload = str((out.get("meta") or {}).get("dataSource") or "").lower() in {"upload", "prompt"} and any(
+    keep_upload = (
+        str((out.get("meta") or {}).get("dataSource") or "").lower() in {"upload", "prompt"}
+        or str((out.get("meta") or {}).get("dataTruth") or "").lower() in {"upload", "prompt"}
+        or str((out.get("meta") or {}).get("dataModel") or "") == "upload_profile_v1"
+    ) and any(
         isinstance(ds, dict) and str(ds.get("dataKey") or "") == "source_uploaded_template"
         for ds in ((out.get("meta") or {}).get("sourceDatasets") or [])
     )
@@ -1394,7 +1453,11 @@ def apply_source_data_pipeline(
     seed_salt = ensure_definition_seed_salt(out, project_id=project_id)
     bag = dict(out.get("data") or out.get("mock") or {})
     meta = dict(out.get("meta") or {})
-    user_uploaded = str(meta.get("dataSource") or "").lower() in {"upload", "prompt"}
+    user_uploaded = (
+        str(meta.get("dataSource") or "").lower() in {"upload", "prompt"}
+        or str(meta.get("dataTruth") or "").lower() in {"upload", "prompt"}
+        or str(meta.get("dataModel") or "") == "upload_profile_v1"
+    )
     if recompute_from_source is None:
         recompute_from_source = user_uploaded or should_seed_sap_tickets(out, prd=prd, requirement=requirement)
     if llm_authored and not user_uploaded:
@@ -1501,7 +1564,17 @@ def uniquify_block_data_keys(defn: Dict[str, Any]) -> Dict[str, Any]:
         pages.append({**page, "blocks": blocks})
     out["pages"] = pages
     out["data"] = bag
-    out.pop("mock", None)
+    # AppDefinition schema only persists `mock`; keep both in sync for round-trips.
+    out["mock"] = dict(bag)
+    return out
+
+
+def definition_with_synced_mock(defn: Dict[str, Any]) -> Dict[str, Any]:
+    """Ensure pipeline `data` is mirrored onto `mock` for AppDefinition.model_validate."""
+    out = dict(defn)
+    bag = dict(out.get("data") or out.get("mock") or {})
+    out["data"] = bag
+    out["mock"] = dict(bag)
     return out
 
 

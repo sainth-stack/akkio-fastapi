@@ -148,6 +148,8 @@ def _is_plausible_app_page_name(name: str) -> bool:
     n = re.sub(r"\s+screen(s)?$", "", n, flags=re.I).strip()
     if not _is_nav_screen_title(n):
         return False
+    if re.search(r"\brag(\s+chat)?\b", n, re.I):
+        return True
     if _CAPABILITY_NOT_PAGE.search(n):
         return False
     if _WIDGET_NOT_PAGE.match(n):
@@ -346,7 +348,7 @@ def _dedupe_screens(screens: List[Dict[str, str]]) -> List[Dict[str, str]]:
         if not _is_plausible_app_page_name(title):
             continue
         sid = s.get("id") or _slug(title or "page")
-        if sid in _RESERVED_SCREEN_IDS or sid in seen:
+        if (sid in _RESERVED_SCREEN_IDS and sid != "rag_chat") or sid in seen:
             continue
         seen.add(sid)
         out.append({**s, "id": sid})
@@ -834,6 +836,28 @@ def finalize_app_definition(
     from app_builder.services.prd_structure_parser import page_prompt_context
     from app_builder.services.app_theme_generator import ensure_app_visual_identity
 
+    upload = (plan_json or {}).get("source_upload") if isinstance(plan_json, dict) else None
+    rag_upload = (plan_json or {}).get("rag_upload") if isinstance(plan_json, dict) else None
+    if "llm" not in str(defn.meta.generatedBy or "").lower() and (
+        (isinstance(upload, dict) and upload.get("rows"))
+        or (isinstance(rag_upload, dict) and str(rag_upload.get("text") or "").strip())
+    ):
+        from app_builder.services.prompt_rag_upload import apply_rag_upload_to_definition
+        from app_builder.services.prompt_source_upload import apply_uploaded_source
+
+        dumped = defn.model_dump(mode="json")
+        if isinstance(upload, dict) and upload.get("rows"):
+            dumped = apply_uploaded_source(
+                dumped,
+                upload,
+                requirement=requirement or "",
+                prd=prd or "",
+            )
+        if isinstance(rag_upload, dict) and str(rag_upload.get("text") or "").strip():
+            dumped = apply_rag_upload_to_definition(dumped, rag_upload)
+        defn = AppDefinition.model_validate({**dumped, "mock": dumped.get("mock") or dumped.get("data") or {}})
+        defn.meta.generatedBy = defn.meta.generatedBy or "prd_fallback"
+
     defn.meta.appName = shorten_brand_name(defn.meta.appName or "Workspace")
     defn = ensure_app_visual_identity(
         defn,
@@ -847,7 +871,11 @@ def finalize_app_definition(
             repair_broken_data_table_blocks,
         )
         from app_builder.services.generated_data_validation import validate_generated_definition
-        from app_builder.services.operational_metrics_compute import apply_source_data_pipeline
+        from app_builder.services.operational_metrics_compute import (
+            apply_source_data_pipeline,
+            definition_with_synced_mock,
+            uniquify_block_data_keys,
+        )
         from app_builder.services.prompt_rag_upload import apply_rag_upload_to_definition
         from app_builder.services.prompt_source_upload import (
             apply_prompt_embedded_table,
@@ -899,10 +927,12 @@ def finalize_app_definition(
             prd=prd or "",
             seed_if_empty=False,
         )
-        piped_def = AppDefinition.model_validate({**piped, "mock": piped.get("data") or {}})
+        piped = definition_with_synced_mock(uniquify_block_data_keys(piped))
+        piped_def = AppDefinition.model_validate(piped)
         if isinstance(rag_upload, dict) and str(rag_upload.get("text") or "").strip():
             piped = apply_rag_upload_to_definition(piped_def.model_dump(mode="json"), rag_upload)
-            piped_def = AppDefinition.model_validate({**piped, "mock": piped.get("data") or {}})
+            piped = definition_with_synced_mock(uniquify_block_data_keys(piped))
+            piped_def = AppDefinition.model_validate(piped)
         validate_generated_definition(piped_def)
         return piped_def
     from app_builder.services.page_layout_intent import (
@@ -1186,7 +1216,7 @@ async def resolve_app_definition(
         stored = plan_json.get("app_definition")
         if isinstance(stored, dict) and stored.get("pages"):
             try:
-                return finalize_app_definition(AppDefinition.model_validate(stored))
+                return finalize_app_definition(AppDefinition.model_validate(stored), plan_json=plan_json)
             except Exception:
                 pass
 
@@ -1287,7 +1317,7 @@ def resolve_app_definition_sync(
     stored = plan_json.get("app_definition")
     if isinstance(stored, dict) and stored.get("pages"):
         try:
-            return finalize_app_definition(AppDefinition.model_validate(stored))
+            return finalize_app_definition(AppDefinition.model_validate(stored), plan_json=plan_json)
         except Exception:
             pass
     return finalize_app_definition(

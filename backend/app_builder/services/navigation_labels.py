@@ -106,7 +106,10 @@ def _prune_junk_nav_pages(defn: Dict[str, Any]) -> Dict[str, Any]:
     for p in out.get("pages") or []:
         if not isinstance(p, dict):
             continue
-        if _is_rag_menu_item(str(p.get("id") or ""), str(p.get("title") or "")):
+        requirement = str((out.get("meta") or {}).get("requirement") or "")
+        if _is_rag_menu_item(str(p.get("id") or ""), str(p.get("title") or "")) and not re.search(
+            r"\brag\b", requirement, re.I
+        ):
             continue
         # Canonicalize BEFORE the plausibility check so "LLM Observability" → id=observability
         pages_in.append(_canonicalize_special_page(p))
@@ -114,11 +117,17 @@ def _prune_junk_nav_pages(defn: Dict[str, Any]) -> Dict[str, Any]:
 
     # keep_ids are always retained regardless of plausibility checks
     keep_ids = {"predict", "observability", "create_ticket", "similar_tickets"}
+    requirement = str((out.get("meta") or {}).get("requirement") or "")
+    keep_named_rag = bool(re.search(r"\brag\b", requirement, re.I))
     pages = [
         p
         for p in pages_in
         if (
             str(p.get("id") or "") in keep_ids
+            or (
+                keep_named_rag
+                and _is_rag_menu_item(str(p.get("id") or ""), str(p.get("title") or ""))
+            )
             or (
                 str(p.get("id") or "") not in _RESERVED_SCREEN_IDS
                 and _is_plausible_app_page_name(str(p.get("title") or p.get("id") or ""))
@@ -130,13 +139,19 @@ def _prune_junk_nav_pages(defn: Dict[str, Any]) -> Dict[str, Any]:
     for n in out.get("navigation") or []:
         if not isinstance(n, dict):
             continue
-        if _is_rag_menu_item(str(n.get("pageId") or ""), str(n.get("label") or "")):
+        requirement = str((out.get("meta") or {}).get("requirement") or "")
+        if _is_rag_menu_item(str(n.get("pageId") or ""), str(n.get("label") or "")) and not re.search(
+            r"\brag\b", requirement, re.I
+        ):
             continue
         # Canonicalize nav item BEFORE the keep/plausibility test so "LLM Observability"
         # nav items are mapped to pageId=observability and kept.
         item = _canonicalize_special_page({"id": n.get("pageId"), "title": n.get("label") or ""})
         page_id = str(item.get("id") or "")
         if page_id in keep_ids or (
+            keep_named_rag and _is_rag_menu_item(page_id, str(n.get("label") or ""))
+            and page_id in page_ids
+        ) or (
             page_id in page_ids
             and page_id not in _RESERVED_SCREEN_IDS
             and _is_plausible_app_page_name(str(n.get("label") or page_id))

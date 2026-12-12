@@ -79,7 +79,11 @@ def validate_page_data(blocks: List[Dict[str, Any]], data: Dict[str, Any], page_
 
 def validate_generated_definition(definition: Any) -> None:
     raw = definition.model_dump(mode="json") if hasattr(definition, "model_dump") else definition
-    data = raw.get("data") if isinstance(raw.get("data"), dict) else raw.get("mock") or {}
+    # Pipeline stages may put rows in `data`, `mock`, or both. Merge so an empty
+    # `data: {}` never hides a populated mock (and vice versa).
+    bag_data = raw.get("data") if isinstance(raw.get("data"), dict) else {}
+    bag_mock = raw.get("mock") if isinstance(raw.get("mock"), dict) else {}
+    data = {**bag_mock, **bag_data}
     pages = raw.get("pages") or []
     ids = [p.get("id") for p in pages]
     if not ids or len(ids) != len(set(ids)):

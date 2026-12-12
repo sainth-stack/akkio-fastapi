@@ -84,6 +84,83 @@ def rag_documents_from_upload(upload: Dict[str, Any]) -> List[Dict[str, Any]]:
     ]
 
 
+def _rag_entry_rows(text: str) -> List[Dict[str, Any]]:
+    """Turn uploaded knowledge into id, problem, and solution rows."""
+    parts = re.split(r"(?=(?:Vendor ID|Ticket ID|ID)\s*:)", text or "", flags=re.I)
+    rows: List[Dict[str, Any]] = []
+    for part in parts:
+        body = part.strip()
+        if not body:
+            continue
+        id_match = re.search(r"(?:Vendor ID|Ticket ID|ID)\s*:\s*(\S+)", body, re.I)
+        if not id_match:
+            continue
+        problem = ""
+        problem_match = re.search(
+            r"(?:Description\s*\(problem statement\)|Problem|Description)\s*:\s*(.+)",
+            body,
+            re.I,
+        )
+        if problem_match:
+            problem = problem_match.group(1).strip()
+        solution = ""
+        solution_match = re.search(r"Solution\s*:\s*([\s\S]+)", body, re.I)
+        if solution_match:
+            solution = re.sub(r"\n-{3,}\s*$", "", solution_match.group(1)).strip()
+        rows.append(
+            {
+                "record_id": id_match.group(1).strip(),
+                "problem": problem or body[:240],
+                "solution": solution or body,
+            }
+        )
+    if rows:
+        return rows
+    return [
+        {"record_id": f"chunk_{i + 1}", "problem": chunk[:240], "solution": chunk}
+        for i, chunk in enumerate(chunk_text(text))
+    ]
+
+
+def _fill_rag_pages(defn: Dict[str, Any], rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+    if not rows:
+        return defn
+    out = dict(defn)
+    bag = dict(out.get("data") or out.get("mock") or {})
+    bag["rag_uploaded_knowledge"] = rows
+    pages = []
+    for page in out.get("pages") or []:
+        if not isinstance(page, dict):
+            pages.append(page)
+            continue
+        blob = f"{page.get('id') or ''} {page.get('title') or ''}".lower()
+        if not re.search(r"\brag\b|knowledge", blob):
+            pages.append(page)
+            continue
+        pages.append(
+            {
+                **page,
+                "blocks": [
+                    {
+                        "type": "dataTable",
+                        "title": "Uploaded knowledge",
+                        "dataKey": "rag_uploaded_knowledge",
+                        "searchable": True,
+                        "columns": [
+                            {"field": "record_id", "header": "ID"},
+                            {"field": "problem", "header": "Problem"},
+                            {"field": "solution", "header": "Solution"},
+                        ],
+                    }
+                ],
+            }
+        )
+    out["pages"] = pages
+    out["data"] = bag
+    out["mock"] = dict(bag)
+    return out
+
+
 def apply_rag_upload_to_definition(
     defn: Dict[str, Any],
     upload: Optional[Dict[str, Any]],
@@ -95,7 +172,7 @@ def apply_rag_upload_to_definition(
     meta["ragDocuments"] = rag_documents_from_upload(upload)
     meta["ragSource"] = "upload"
     out["meta"] = meta
-    return out
+    return _fill_rag_pages(out, _rag_entry_rows(str(upload.get("text") or "")))
 
 
 def uploaded_rag_chunks(defn: Dict[str, Any]) -> List[tuple[str, str]]:
@@ -119,3 +196,30 @@ def uploaded_rag_chunks(defn: Dict[str, Any]) -> List[tuple[str, str]]:
 
 def has_uploaded_rag(defn: Dict[str, Any]) -> bool:
     return bool(uploaded_rag_chunks(defn))
+
+
+def answer_from_uploaded_rag(defn: Dict[str, Any], question: str) -> Optional[str]:
+    """Return the uploaded knowledge entry for an ID when the user asks for the problem or solution."""
+    import re
+
+    if not has_uploaded_rag(defn):
+        return None
+    q = question or ""
+    if not re.search(r"\b(problem|solution|issue|description|resolve|resolution|what happened)\b", q, re.I):
+        return None
+    ids = re.findall(r"\b[A-Za-z]{2,8}-\d{2,8}\b", q)
+    if not ids:
+        return None
+    wanted = ids[0].upper()
+    meta = defn.get("meta") if isinstance(defn.get("meta"), dict) else {}
+    docs = meta.get("ragDocuments") if isinstance(meta.get("ragDocuments"), list) else []
+    text = "\n".join(str(doc.get("text") or "") for doc in docs if isinstance(doc, dict))
+    if not text.strip():
+        return None
+    parts = re.split(r"(?=(?:Vendor ID|Ticket ID|ID)\s*:)", text, flags=re.I)
+    for part in parts:
+        if wanted in part.upper():
+            body = part.strip()
+            if body:
+                return body
+    return None

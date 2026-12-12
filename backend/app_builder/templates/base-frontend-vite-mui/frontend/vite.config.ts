@@ -16,7 +16,14 @@ export default defineConfig({
           if (!id.includes('node_modules')) return undefined;
           if (id.includes('@mui') || id.includes('@emotion')) return 'mui';
           if (id.includes('recharts') || id.includes('d3-')) return 'charts';
-          if (id.includes('react-dom') || id.includes('/react/') || id.includes('\\react\\')) {
+          if (
+            id.includes('react-dom') ||
+            id.includes('/react/') ||
+            id.includes('\\react\\') ||
+            id.includes('/scheduler/') ||
+            id.includes('\\scheduler\\') ||
+            id.includes('react-is')
+          ) {
             return 'react';
           }
           if (id.includes('@tanstack') || id.includes('react-router')) return 'app-vendor';
