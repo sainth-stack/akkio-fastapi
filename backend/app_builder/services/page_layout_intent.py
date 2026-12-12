@@ -580,6 +580,7 @@ def enforce_kpis_on_dashboard_only(defn: Any, *, prd: str = "", requirement: str
             if existing_kpi and expected and should_replace_dashboard_kpis(
                 list(existing_kpi.get("items") or []),
                 expected,
+                requirement=requirement or "",
             ):
                 blocks = [b for b in blocks if not (isinstance(b, dict) and b.get("type") == "kpiRow")]
                 blocks.insert(

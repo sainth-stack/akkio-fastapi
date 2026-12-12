@@ -60,7 +60,15 @@ class TestUploadDrivenVendor(unittest.TestCase):
 
         predict = (piped.get("meta") or {}).get("predictConfig") or {}
         fields = {f["key"] for f in predict.get("fields") or []}
+        # Predict exposes uploaded numeric columns for target selection.
         self.assertTrue({"spend", "on_time_delivery_pct", "defect_rate_pct"} & fields)
+        dash = next(p for p in piped["pages"] if p.get("id") == "dashboard")
+        kpi = next(b for b in dash["blocks"] if b.get("type") == "kpiRow")
+        self.assertTrue(len(kpi.get("items") or []) >= 3)
+        self.assertEqual(
+            [n.get("pageId") for n in piped.get("navigation") or []],
+            ["dashboard", "analytics", "predict"],
+        )
 
     def test_runtime_csv_reupload_single_source(self):
         from app_builder.services.data_import_service import merge_upload_bytes
@@ -82,7 +90,7 @@ class TestUploadDrivenVendor(unittest.TestCase):
         self.assertEqual(live[0].get("vendor_id"), "X-1")
 
     def test_partial_llm_pages_get_data_analytics_predict(self):
-        """LLM often ships only scorecard + predict — upload pipeline must fill Data/Analytics."""
+        """Junk LLM nav/pages are stripped; prompt screens + KPIs + Trend charts win."""
         from app_builder.services.prompt_source_upload import apply_uploaded_source
 
         columns, rows = self._load_vendor_csv()
@@ -90,18 +98,24 @@ class TestUploadDrivenVendor(unittest.TestCase):
         defn = {
             "meta": {"appName": "Manufacturing Vendor", "domain": "manufacturing", "generatedBy": "llm"},
             "navigation": [
-                {"label": "Dashboard", "path": "/", "pageId": "vendor_scorecard"},
+                {"label": "Dashboard", "path": "/", "pageId": "exact_names"},
+                {"label": "Order):", "path": "/order", "pageId": "order"},
                 {"label": "Predict", "path": "/predict", "pageId": "predict"},
             ],
             "pages": [
                 {
-                    "id": "vendor_scorecard",
-                    "title": "Vendor Scorecard",
+                    "id": "exact_names",
+                    "title": "(exact names",
                     "blocks": [
                         {
                             "type": "kpiRow",
-                            "dataKey": "kpis_vendor_scorecard",
-                            "items": [{"label": "Records", "valueKey": "total_records"}],
+                            "dataKey": "kpis_dashboard",
+                            "items": [
+                                {"label": "Average On-Time Delivery (OTD %)", "valueKey": "on_time_delivery_pct"},
+                                {"label": "Average Defect Rate (%)", "valueKey": "defect_rate_pct"},
+                                {"label": "Total Procurement Spend (₹ Lakh)", "valueKey": "annual_spend_inr_lakh"},
+                                {"label": "Records", "valueKey": "total_records"},
+                            ],
                         },
                         {
                             "type": "barChart",
@@ -119,39 +133,184 @@ class TestUploadDrivenVendor(unittest.TestCase):
                     ],
                 },
                 {
+                    "id": "order",
+                    "title": "Order):",
+                    "blocks": [{"type": "text", "content": "", "hidden": True}],
+                },
+                {
                     "id": "predict",
                     "title": "Predict",
-                    "blocks": [{"type": "text", "content": "", "hidden": True}],
+                    "blocks": [
+                        {
+                            "type": "dataTable",
+                            "title": "Predict records",
+                            "dataKey": "uploaded_table_3",
+                            "columns": [{"field": c, "header": c} for c in columns],
+                        }
+                    ],
                 },
             ],
             "data": {},
         }
         req = (
-            "Build a manufacturing vendor management dashboard from the uploaded file. "
-            "Use only uploaded rows. KPIs, charts, full vendor table, Analytics, and Predict."
+            "Build a manufacturing vendor scorecard app from the uploaded vendors.csv only.\n\n"
+            "Screens (exact names and order):\n"
+            "1. Dashboard\n2. Analytics\n3. Predict\n4. Observability\n\n"
+            "Dashboard — only these 3 KPIs (from uploaded rows only):\n"
+            "1. Average On-Time Delivery (OTD %) — avg of on_time_delivery_pct\n"
+            "2. Average Defect Rate (%) — avg of defect_rate_pct\n"
+            "3. Total Procurement Spend (₹ Lakh) — sum of annual_spend_inr_lakh\n\n"
+            "Also include the full vendor table with all uploaded columns.\n\n"
+            "Analytics — only these 3 charts (no other charts, no KPI row):\n"
+            "1. On-Time Delivery (OTD %) Trend by Vendor Category — compare delivery performance across vendor categories.\n"
+            "2. Defect Rate (%) Trend by Vendor Category — compare quality performance across vendor categories.\n"
+            "3. Procurement Spend Trend by Vendor Risk Level — compare procurement spend across Low, Medium, and High-risk vendors.\n\n"
+            "Predict:\n- What-if on on_time_delivery_pct, defect_rate_pct, and annual_spend_inr_lakh.\n\n"
+            "Observability:\n- Track prompts, outputs, tokens, and model cost.\n"
         )
         out = apply_uploaded_source(defn, upload, requirement=req)
         ids = {str(p.get("id") or "") for p in out.get("pages") or [] if isinstance(p, dict)}
-        self.assertIn("vendor_scorecard", ids)
-        self.assertIn("data", ids)
+        # Prompt screens only — no auto Data page / junk nav.
+        self.assertIn("dashboard", ids)
         self.assertIn("analytics", ids)
         self.assertIn("predict", ids)
+        self.assertIn("observability", ids)
+        self.assertNotIn("data", ids)
+        self.assertNotIn("exact_names", ids)
+        self.assertNotIn("order", ids)
         nav_ids = [str(n.get("pageId") or "") for n in out.get("navigation") or [] if isinstance(n, dict)]
-        self.assertEqual(nav_ids[0], "vendor_scorecard")
-        self.assertIn("data", nav_ids)
-        self.assertIn("analytics", nav_ids)
-        self.assertIn("predict", nav_ids)
+        self.assertEqual(nav_ids, ["dashboard", "analytics", "predict", "observability"])
+        dash = next(p for p in out["pages"] if p.get("id") == "dashboard")
+        kpi = next(b for b in dash["blocks"] if b.get("type") == "kpiRow")
+        self.assertEqual(len(kpi.get("items") or []), 3)
+        dash_charts = [
+            b
+            for b in dash.get("blocks") or []
+            if isinstance(b, dict) and b.get("type") in ("barChart", "pieChart", "lineChart")
+        ]
+        self.assertEqual(len(dash_charts), 3)
+        self.assertTrue(
+            any(isinstance(b, dict) and b.get("type") == "dataTable" for b in dash.get("blocks") or [])
+        )
         analytics = next(p for p in out["pages"] if p.get("id") == "analytics")
-        self.assertTrue(
-            any(
-                isinstance(b, dict) and b.get("type") in ("barChart", "pieChart", "lineChart")
-                for b in analytics.get("blocks") or []
-            )
+        chart_titles = [
+            str(b.get("title") or "")
+            for b in analytics.get("blocks") or []
+            if isinstance(b, dict) and b.get("type") in ("barChart", "pieChart", "lineChart")
+        ]
+        self.assertEqual(len(chart_titles), 3)
+        self.assertTrue(all("trend" in t.lower() for t in chart_titles))
+        predict = next(p for p in out["pages"] if p.get("id") == "predict")
+        self.assertFalse(
+            any(isinstance(b, dict) and b.get("type") == "dataTable" for b in predict.get("blocks") or [])
         )
-        data_page = next(p for p in out["pages"] if p.get("id") == "data")
-        self.assertTrue(
-            any(isinstance(b, dict) and b.get("type") == "dataTable" for b in data_page.get("blocks") or [])
+        pc = (out.get("meta") or {}).get("predictConfig") or {}
+        predict_keys = {f.get("key") for f in pc.get("fields") or []}
+        # All uploaded columns (numeric + categorical), not KPI aggregates.
+        self.assertTrue({"on_time_delivery_pct", "defect_rate_pct"} <= predict_keys)
+        self.assertTrue({"spend", "annual_spend_inr_lakh"} & predict_keys)
+        self.assertTrue({"vendor_name", "risk_level", "category"} & predict_keys)
+        self.assertNotIn("avg_on_time_delivery_pct", predict_keys)
+        analytics = next(p for p in out["pages"] if p.get("id") == "analytics")
+        a_types = [
+            b.get("type")
+            for b in analytics.get("blocks") or []
+            if isinstance(b, dict) and b.get("type") in ("barChart", "lineChart", "pieChart")
+        ]
+        self.assertIn("barChart", a_types)
+
+    def test_inventory_analytics_charts_without_trend_word(self):
+        """Inventory prompts name charts without 'Trend' — Analytics must still get widgets."""
+        from app_builder.services.prompt_source_upload import apply_uploaded_source
+
+        columns = [
+            "Date",
+            "Item ID",
+            "Material",
+            "Category",
+            "Stock Qty",
+            "Reorder Level",
+            "Unit Cost (INR)",
+            "Lead Time (Days)",
+            "Warehouse",
+        ]
+        rows = [
+            {
+                "Date": "2024-01-01",
+                "Item ID": "SKU-1",
+                "Material": "Steel Rod",
+                "Category": "Raw",
+                "Stock Qty": "40",
+                "Reorder Level": "50",
+                "Unit Cost (INR)": "120",
+                "Lead Time (Days)": "7",
+                "Warehouse": "WH-A",
+            },
+            {
+                "Date": "2024-01-02",
+                "Item ID": "SKU-2",
+                "Material": "Copper Wire",
+                "Category": "Electrical",
+                "Stock Qty": "200",
+                "Reorder Level": "80",
+                "Unit Cost (INR)": "45",
+                "Lead Time (Days)": "4",
+                "Warehouse": "WH-B",
+            },
+        ]
+        upload = {"filename": "inventory.csv", "columns": columns, "rows": rows}
+        defn = {
+            "meta": {"appName": "Inventory", "domain": "manufacturing", "generatedBy": "llm"},
+            "navigation": [
+                {"label": "Dashboard", "path": "/", "pageId": "dashboard"},
+                {"label": "Analytics", "path": "/analytics", "pageId": "analytics"},
+                {"label": "Predict", "path": "/predict", "pageId": "predict"},
+                {"label": "Observability", "path": "/observability", "pageId": "observability"},
+            ],
+            "pages": [
+                {"id": "dashboard", "title": "Dashboard", "blocks": []},
+                {"id": "analytics", "title": "Analytics", "blocks": []},
+                {"id": "predict", "title": "Predict", "blocks": []},
+                {"id": "observability", "title": "Observability", "blocks": []},
+            ],
+            "data": {},
+        }
+        req = (
+            "Build an inventory app from the uploaded CSV only.\n\n"
+            "Screens (exact names and order):\n"
+            "1. Dashboard\n2. Analytics\n3. Predict\n4. Observability\n\n"
+            "Dashboard — only these 3 KPIs (from uploaded rows only):\n"
+            "1. Items Below Reorder Level (count where Stock Qty < Reorder Level)\n"
+            "2. Total Inventory Value (₹) (sum of Stock Qty × Unit Cost (INR))\n"
+            "3. Total Inventory Items\n\n"
+            "Analytics — only these 3 charts (no other charts, no KPI row):\n"
+            "1. Stock Quantity vs Reorder Level by Material.\n"
+            "2. Inventory Value by Category.\n"
+            "3. Average Lead Time by Warehouse.\n\n"
+            "Predict:\n- What-if on Stock Qty and Reorder Level.\n\n"
+            "Observability:\n- Track prompts, outputs, tokens, and model cost.\n"
         )
+        out = apply_uploaded_source(defn, upload, requirement=req)
+        analytics = next(p for p in out["pages"] if p.get("id") == "analytics")
+        charts = [
+            b
+            for b in analytics.get("blocks") or []
+            if isinstance(b, dict) and b.get("type") in ("barChart", "lineChart", "pieChart")
+        ]
+        self.assertEqual(len(charts), 3, msg=f"expected 3 analytics charts, got {charts}")
+        titles = [str(b.get("title") or "").lower() for b in charts]
+        self.assertTrue(all("trend" in t for t in titles), msg=f"every Analytics title needs Trend: {titles}")
+        self.assertTrue(any("stock" in t and "reorder" in t for t in titles))
+        self.assertTrue(any("value" in t and "categor" in t for t in titles))
+        self.assertTrue(any("lead time" in t for t in titles))
+        self.assertIn("barChart", [b.get("type") for b in charts])
+        stock_chart = next(b for b in charts if "reorder" in str(b.get("title") or "").lower())
+        series_keys = {
+            str(s.get("dataKey") or "")
+            for s in (stock_chart.get("series") or [])
+            if isinstance(s, dict)
+        }
+        self.assertTrue({"stock_qty", "reorder_level"} <= series_keys)
 
 
 if __name__ == "__main__":

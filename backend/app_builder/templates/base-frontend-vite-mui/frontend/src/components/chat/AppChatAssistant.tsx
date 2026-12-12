@@ -133,7 +133,7 @@ export default function AppChatAssistant({
         {
           role: 'assistant',
           content:
-            'Downloading RAG data as an HTML file. Open it in your browser and use Print → Save as PDF if you need a PDF.',
+            'Downloading RAG data as a PDF…',
         },
       ]);
       setInput('');

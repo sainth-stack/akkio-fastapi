@@ -85,27 +85,40 @@ def _kpi_number(defn: Dict[str, Any], key: str) -> float:
     return float(_float(raw, 0.0) or 0.0)
 
 
-def resolve_predict_baseline(defn: Dict[str, Any], cfg: Dict[str, Any]) -> Dict[str, float]:
-    """Use KPI values and source-column averages from the uploaded rows."""
+def resolve_predict_baseline(defn: Dict[str, Any], cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """Baseline per column: numeric → average; categorical → most common value."""
     rows = _source_rows(defn)
-    keys = [str(f.get("key") or "") for f in cfg.get("fields") or [] if isinstance(f, dict) and f.get("key")]
+    field_meta = {
+        str(f.get("key") or ""): f
+        for f in (cfg.get("fields") or [])
+        if isinstance(f, dict) and f.get("key")
+    }
     stored = cfg.get("baseline") if isinstance(cfg.get("baseline"), dict) else {}
-    out: Dict[str, float] = {}
-    for key in keys:
+    out: Dict[str, Any] = {}
+    for key, meta in field_meta.items():
+        input_type = str(meta.get("inputType") or "number")
+        raw = stored.get(key)
+        if input_type != "number":
+            if raw not in (None, ""):
+                out[key] = str(raw)
+            elif rows:
+                out[key] = _mode_value(rows, key)
+            else:
+                opts = meta.get("options") or []
+                out[key] = str(opts[0]) if opts else ""
+            continue
         val = 0.0
         if rows:
             val = round(_avg_from_rows(rows, key), 4)
         if not val:
             val = _kpi_number(defn, key)
-        if not val:
-            raw = stored.get(key)
-            val = float(raw) if raw not in (None, "") else 0.0
+        if not val and raw not in (None, ""):
+            try:
+                val = float(raw)
+            except (TypeError, ValueError):
+                val = 0.0
         if val == 0.0:
-            label = next(
-                (str(f.get("label") or "") for f in cfg.get("fields") or [] if str(f.get("key") or "") == key),
-                key,
-            )
-            val = _default_baseline(key, label)
+            val = _default_baseline(key, str(meta.get("label") or key))
         out[key] = val
     return out
 
@@ -132,7 +145,8 @@ def _field_is_predictable(field: str, header: str, ctype: str, rows: List[Dict[s
     if rows and strict_numeric_hits >= max(1, len(rows[:12]) // 3):
         return True
     if not re.search(
-        r"hours|pct|rate|qty|count|units|total|price|output|defect|yield|downtime|mtbf|mttr|oee|scrap|passed|inspected",
+        r"hours|pct|rate|qty|count|units|total|price|spend|lakh|amount|order|purchase|"
+        r"rating|score|output|defect|yield|downtime|mtbf|mttr|oee|scrap|passed|inspected",
         f"{field} {header}",
         re.I,
     ):
@@ -174,59 +188,217 @@ def _append_field(
     fields.append({"key": key, "label": label or key.replace("_", " ").title(), "unit": unit})
 
 
-def build_predict_config(defn: Dict[str, Any]) -> Dict[str, Any]:
-    """Prediction inputs from this app's KPIs and table columns, not a fixed maintenance form."""
-    rows: List[Dict[str, Any]] = _source_rows(defn)
-    numeric_fields: List[Dict[str, Any]] = []
-    seen: set = set()
-    allow_maintenance = _maintenance_context(defn)
+def _is_upload_app(defn: Dict[str, Any]) -> bool:
+    meta = defn.get("meta") if isinstance(defn.get("meta"), dict) else {}
+    return (
+        str(meta.get("dataModel") or "") == "upload_profile_v1"
+        or str(meta.get("dataSource") or "").lower() in {"upload", "prompt"}
+        or str(meta.get("dataTruth") or "").lower() in {"upload", "prompt"}
+    )
 
+
+_AGGREGATE_PREDICT_KEY = re.compile(
+    r"^(avg_|average_|total_primary_|total_records|high_risk_count|category_group)",
+    re.I,
+)
+
+
+def _column_is_numeric(field: str, header: str, ctype: str, rows: List[Dict[str, Any]]) -> bool:
+    # IDs / labels stay categorical even if the profiler marked them number.
+    if _NON_PREDICT_FIELD.match(field or ""):
+        return False
+    if ctype == "string":
+        return False
+    if _field_is_predictable(field, header, ctype or "number", rows):
+        return True
+    if ctype == "number":
+        # Confirm rows look numeric (reject VND-1001 style ids).
+        from app_builder.services.operational_metrics_compute import _num
+
+        sample = [_num(r.get(field)) for r in (rows or [])[:8]]
+        return sum(1 for n in sample if n is not None) >= max(1, len(sample) // 2)
+    return False
+
+
+def _unique_values(rows: List[Dict[str, Any]], field: str, *, limit: int = 40) -> List[str]:
+    seen: set = set()
+    out: List[str] = []
+    for row in rows:
+        raw = row.get(field)
+        if raw in (None, ""):
+            continue
+        text = str(raw).strip()
+        if not text or text in seen:
+            continue
+        seen.add(text)
+        out.append(text)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _mode_value(rows: List[Dict[str, Any]], field: str) -> str:
+    from collections import Counter
+
+    vals = [str(r.get(field)).strip() for r in rows if r.get(field) not in (None, "")]
+    if not vals:
+        return ""
+    return Counter(vals).most_common(1)[0][0]
+
+
+def _excel_all_columns(defn: Dict[str, Any], rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Every uploaded sheet column — same order/headers as the table (numeric + categorical)."""
+    allow_maintenance = _maintenance_context(defn)
+    out: List[Dict[str, Any]] = []
+    seen: set = set()
+
+    def consider(col: Dict[str, Any]) -> None:
+        field = str(col.get("field") or "")
+        if not field or field in seen or _AGGREGATE_PREDICT_KEY.match(field):
+            return
+        if _MAINTENANCE_FIELD.search(field) and not allow_maintenance:
+            return
+        if _OBSERVABILITY_KPI_FIELD.search(field):
+            return
+        header = str(col.get("header") or field.replace("_", " ").title())
+        ctype = str(col.get("type") or "")
+        numeric = _column_is_numeric(field, header, ctype, rows)
+        entry: Dict[str, Any] = {
+            "key": field,
+            "label": header,
+            "unit": _unit_for_field(field, header) if numeric else "",
+            "inputType": "number" if numeric else "select",
+        }
+        if not numeric:
+            options = _unique_values(rows, field)
+            entry["options"] = options
+            if not options:
+                entry["inputType"] = "text"
+        seen.add(field)
+        out.append(entry)
+
+    for ds in get_source_datasets(defn):
+        for col in ds.get("columns") or []:
+            if isinstance(col, dict):
+                consider(col)
+    if out:
+        return out
     for page in defn.get("pages") or []:
         if not isinstance(page, dict):
             continue
         for block in page.get("blocks") or []:
-            if not isinstance(block, dict):
+            if not isinstance(block, dict) or block.get("type") != "dataTable":
                 continue
-            if block.get("type") == "kpiRow":
-                for item in block.get("items") or []:
-                    if not isinstance(item, dict):
-                        continue
-                    key = str(item.get("valueKey") or "")
-                    label = str(item.get("label") or key.replace("_", " ").title())
-                    _append_field(numeric_fields, seen, key, label, _unit_for_field(key, label), allow_maintenance=allow_maintenance)
-            if block.get("type") == "dataTable":
-                for col in block.get("columns") or []:
+            for col in block.get("columns") or []:
+                if isinstance(col, dict):
+                    consider(col)
+            if out:
+                return out
+    return out
+
+
+def build_predict_config(defn: Dict[str, Any]) -> Dict[str, Any]:
+    """Prediction inputs: all uploaded columns (user picks target), else KPI/table fields."""
+    rows: List[Dict[str, Any]] = _source_rows(defn)
+    fields: List[Dict[str, Any]] = []
+    seen: set = set()
+    allow_maintenance = _maintenance_context(defn)
+    upload_app = _is_upload_app(defn)
+
+    # Upload apps: every Excel column (order + headers match the sheet/table).
+    if upload_app:
+        fields = _excel_all_columns(defn, rows)
+
+    if not fields:
+        for page in defn.get("pages") or []:
+            if not isinstance(page, dict):
+                continue
+            for block in page.get("blocks") or []:
+                if not isinstance(block, dict):
+                    continue
+                if block.get("type") == "kpiRow" and not upload_app:
+                    for item in block.get("items") or []:
+                        if not isinstance(item, dict):
+                            continue
+                        key = str(item.get("valueKey") or "")
+                        label = str(item.get("label") or key.replace("_", " ").title())
+                        _append_field(
+                            fields,
+                            seen,
+                            key,
+                            label,
+                            _unit_for_field(key, label),
+                            allow_maintenance=allow_maintenance,
+                        )
+                if block.get("type") == "dataTable":
+                    for col in block.get("columns") or []:
+                        if not isinstance(col, dict):
+                            continue
+                        field = str(col.get("field") or "")
+                        header = str(col.get("header") or field.replace("_", " ").title())
+                        if not _field_is_predictable(field, header, str(col.get("type") or ""), rows):
+                            continue
+                        _append_field(
+                            fields,
+                            seen,
+                            field,
+                            header,
+                            _unit_for_field(field, header),
+                            allow_maintenance=allow_maintenance,
+                        )
+        if not fields:
+            for ds in get_source_datasets(defn):
+                for col in ds.get("columns") or []:
                     if not isinstance(col, dict):
                         continue
                     field = str(col.get("field") or "")
                     header = str(col.get("header") or field.replace("_", " ").title())
                     if not _field_is_predictable(field, header, str(col.get("type") or ""), rows):
                         continue
-                    _append_field(numeric_fields, seen, field, header, _unit_for_field(field, header), allow_maintenance=allow_maintenance)
+                    _append_field(
+                        fields,
+                        seen,
+                        field,
+                        header,
+                        _unit_for_field(field, header),
+                        allow_maintenance=allow_maintenance,
+                    )
 
-    for ds in get_source_datasets(defn):
-        for col in ds.get("columns") or []:
-            if not isinstance(col, dict):
-                continue
-            field = str(col.get("field") or "")
-            header = str(col.get("header") or field.replace("_", " ").title())
-            if not _field_is_predictable(field, header, str(col.get("type") or ""), rows):
-                continue
-            _append_field(numeric_fields, seen, field, header, _unit_for_field(field, header), allow_maintenance=allow_maintenance)
+    # Prefer a rate/measure column as default target when present.
+    default_target = ""
+    for preferred in (
+        "on_time_delivery_pct",
+        "defect_rate_pct",
+        "annual_spend_inr_lakh",
+        "spend",
+        "quantity_on_hand",
+    ):
+        if any(f.get("key") == preferred for f in fields):
+            default_target = preferred
+            break
+    if not default_target:
+        default_target = fields[0]["key"] if fields else ""
 
-    default_target = numeric_fields[0]["key"] if numeric_fields else ""
-    baseline = {}
-    for f in numeric_fields:
+    baseline: Dict[str, Any] = {}
+    for f in fields:
         key = str(f["key"])
-        avg = round(_avg_from_rows(rows, key), 4) if rows else 0.0
-        baseline[key] = avg or _kpi_number(defn, key) or _default_baseline(key, str(f.get("label") or ""))
+        if str(f.get("inputType") or "number") == "number":
+            avg = round(_avg_from_rows(rows, key), 4) if rows else 0.0
+            baseline[key] = avg or _kpi_number(defn, key) or _default_baseline(key, str(f.get("label") or ""))
+        else:
+            baseline[key] = _mode_value(rows, key) if rows else ""
 
     return {
         "version": 1,
         "targetField": default_target,
-        "fields": numeric_fields,
+        "fields": fields,
         "baseline": baseline,
-        "description": "Choose a metric from this app. Inputs use the same labels as the dashboard.",
+        "description": (
+            "Choose any column from your uploaded file to predict. "
+            "Fill the other columns, then run Predict."
+            if upload_app
+            else "Choose a metric from this app. Inputs use the same labels as the dashboard."
+        ),
     }
 
 

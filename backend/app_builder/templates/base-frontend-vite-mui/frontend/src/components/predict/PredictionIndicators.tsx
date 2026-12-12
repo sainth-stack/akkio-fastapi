@@ -10,18 +10,25 @@ import {
 import TrendingDownIcon from '@mui/icons-material/TrendingDown';
 import TrendingUpIcon from '@mui/icons-material/TrendingUp';
 import StatCard from '../ui/StatCard';
+import BarChart from '../ui/charts/BarChart';
 
 export type PredictionIndicator = {
   id: string;
-  kind: 'metric' | 'status' | 'gauge';
+  kind: 'metric' | 'status' | 'gauge' | 'barChart';
   label: string;
   value: string | number;
   unit?: string;
-  baseline?: number;
+  baseline?: number | string | null;
   delta_pct?: number | null;
   trend?: 'up' | 'down' | 'flat';
   severity?: 'error' | 'warning' | 'success' | 'info';
   confidence?: number;
+  chart?: {
+    title?: string;
+    xAxisKey?: string;
+    series?: Array<{ dataKey: string; name?: string; color?: string }>;
+    data?: Record<string, unknown>[];
+  };
 };
 
 export type LivePrediction = {
@@ -43,8 +50,9 @@ export type LivePrediction = {
   computed_at?: string;
   baseline?: Record<string, number>;
   scenario_inputs?: Record<string, number>;
-  inputs_used?: Record<string, number>;
-  baseline_reference?: Record<string, number>;
+  inputs_used?: Record<string, number | string>;
+  baseline_reference?: Record<string, number | string>;
+  comparison_chart?: PredictionIndicator['chart'];
 };
 
 function severityToColor(sev?: string): 'error' | 'warning' | 'success' | 'info' | 'primary' {
@@ -59,6 +67,10 @@ export default function PredictionIndicators({ result }: { result: LivePredictio
   const metrics = (result.indicators || []).filter((i) => i.kind === 'metric');
   const status = (result.indicators || []).find((i) => i.kind === 'status');
   const gauge = (result.indicators || []).find((i) => i.kind === 'gauge');
+  const bar = (result.indicators || []).find((i) => i.kind === 'barChart');
+  const comparison =
+    bar?.chart ||
+    (result as LivePrediction & { comparison_chart?: PredictionIndicator['chart'] }).comparison_chart;
 
   return (
     <Stack spacing={2}>
@@ -117,6 +129,24 @@ export default function PredictionIndicators({ result }: { result: LivePredictio
           );
         })}
       </Grid>
+
+      {comparison?.data?.length ? (
+        <Paper variant="outlined" sx={{ p: 2, borderRadius: 2 }}>
+          <Typography variant="subtitle2" fontWeight={600} sx={{ mb: 1 }}>
+            {bar?.label || comparison.title || 'Baseline vs predicted'}
+          </Typography>
+          <BarChart
+            data={comparison.data}
+            series={(comparison.series || [{ dataKey: 'value', name: 'Value' }]).map((s) => ({
+              dataKey: s.dataKey,
+              name: s.name,
+              color: s.color,
+            }))}
+            xAxisKey={comparison.xAxisKey || 'name'}
+            height={220}
+          />
+        </Paper>
+      ) : null}
 
       <Paper variant="outlined" sx={{ p: 2, borderRadius: 2 }}>
         <Typography variant="subtitle2" fontWeight={600} sx={{ mb: 1 }}>Drivers</Typography>

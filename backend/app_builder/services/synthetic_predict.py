@@ -68,11 +68,25 @@ def _field_meta(cfg: Dict[str, Any], key: str) -> Dict[str, Any]:
     return {"key": key, "label": key.replace("_", " ").title(), "unit": ""}
 
 
+def _is_numeric_value(val: Any) -> bool:
+    if isinstance(val, bool):
+        return False
+    if isinstance(val, (int, float)):
+        return True
+    if isinstance(val, str):
+        try:
+            float(val.strip())
+            return True
+        except (TypeError, ValueError):
+            return False
+    return False
+
+
 def merge_explicit_features_dynamic(
-    baseline: Dict[str, float],
+    baseline: Dict[str, Any],
     features: Optional[Dict[str, Any]],
     keys: Tuple[str, ...],
-) -> Dict[str, float]:
+) -> Dict[str, Any]:
     merged = dict(baseline)
     if not features:
         return merged
@@ -82,21 +96,30 @@ def merge_explicit_features_dynamic(
         raw = features[key]
         if raw is None or raw == "":
             continue
-        merged[key] = _float(raw, merged.get(key, 0.0))
+        base = baseline.get(key)
+        if _is_numeric_value(raw) and (_is_numeric_value(base) or base in (None, "")):
+            merged[key] = _float(raw, _float(base, 0.0))
+        else:
+            merged[key] = str(raw)
     return merged
 
 
 def clamp_scenario_dynamic(
-    features: Dict[str, float],
-    baseline: Dict[str, float],
+    features: Dict[str, Any],
+    baseline: Dict[str, Any],
     keys: Tuple[str, ...],
-) -> Tuple[Dict[str, float], List[str]]:
+) -> Tuple[Dict[str, Any], List[str]]:
     notes: List[str] = []
     out = dict(baseline)
     out.update(features)
     for key in keys:
-        b = float(baseline.get(key, out.get(key, 0)) or 0)
-        raw = float(out.get(key, b) or 0)
+        base_raw = baseline.get(key, out.get(key))
+        cur_raw = out.get(key, base_raw)
+        if not _is_numeric_value(base_raw) or not _is_numeric_value(cur_raw):
+            out[key] = cur_raw if cur_raw not in (None, "") else base_raw
+            continue
+        b = float(base_raw or 0)
+        raw = float(cur_raw or 0)
         if "pct" in key or "rate" in key or "yield" in key or "oee" in key:
             lo, hi = max(0.0, b * 0.5), min(100.0, max(b * 1.5, b + 1))
         elif "count" in key or "orders" in key or "qty" in key or "units" in key:
@@ -116,14 +139,50 @@ def clamp_scenario_dynamic(
 
 def predict_target_from_operational_inputs(
     target_field: str,
-    features: Dict[str, float],
-    baseline: Dict[str, float],
+    features: Dict[str, Any],
+    baseline: Dict[str, Any],
     cfg: Dict[str, Any],
 ) -> Dict[str, Any]:
-    """Forecast the chosen source column using other numeric inputs + dashboard-scale baseline."""
+    """Forecast the chosen source column using other inputs + uploaded-data baseline."""
     target = str(target_field or cfg.get("targetField") or "")
     meta = _field_meta(cfg, target)
-    base_target = float(baseline.get(target, 0) or 0)
+    unit = str(meta.get("unit") or "")
+    label = str(meta.get("label") or target.replace("_", " ").title())
+    input_type = str(meta.get("inputType") or "number")
+    base_raw = baseline.get(target)
+
+    # Categorical target → return baseline/mode category (scenario can override).
+    if input_type != "number" or not _is_numeric_value(base_raw):
+        pred_cat = features.get(target)
+        if pred_cat in (None, ""):
+            pred_cat = base_raw or ""
+        pred_cat = str(pred_cat)
+        base_cat = str(base_raw or "")
+        risk = "Low" if pred_cat == base_cat else "Medium"
+        return {
+            "target_field": target,
+            "target_label": label,
+            "target_unit": "",
+            "predicted_value": pred_cat,
+            "baseline_target": base_cat,
+            "risk_level": risk,
+            "confidence": 0.78,
+            "drivers": ["Category forecast uses uploaded-row mode / selected value"],
+            "recommendation": f"Predicted {label}: {pred_cat}.",
+            "inputs_used": {k: features.get(k, baseline.get(k)) for k in baseline},
+            "baseline_reference": baseline,
+            "comparison_chart": {
+                "title": f"{label}: baseline vs predicted",
+                "xAxisKey": "name",
+                "series": [{"dataKey": "value", "name": label}],
+                "data": [
+                    {"name": "Baseline", "value": 1 if base_cat else 0, "label": base_cat},
+                    {"name": "Predicted", "value": 1 if pred_cat else 0, "label": pred_cat},
+                ],
+            },
+        }
+
+    base_target = float(base_raw or 0)
     current = _float(features.get(target), base_target)
 
     def rel(cur: float, ref: float) -> float:
@@ -137,19 +196,19 @@ def predict_target_from_operational_inputs(
 
     if "yield" in tf or "fpy" in tf:
         defect_key = next((k for k in baseline if "defect" in k and "rate" in k), None)
-        if defect_key:
-            d_def = rel(_float(features.get(defect_key), baseline[defect_key]), baseline[defect_key])
+        if defect_key and _is_numeric_value(baseline.get(defect_key)):
+            d_def = rel(_float(features.get(defect_key), baseline[defect_key]), float(baseline[defect_key]))
             pred = base_target * (1.0 - 0.22 * d_def - 0.08 * rel(current, base_target))
             if d_def > 0.1:
                 drivers.append("Higher defect rate vs baseline reduces yield forecast")
         scrap_key = next((k for k in baseline if "scrap" in k), None)
-        if scrap_key:
-            d_scrap = rel(_float(features.get(scrap_key), baseline[scrap_key]), baseline[scrap_key])
+        if scrap_key and _is_numeric_value(baseline.get(scrap_key)):
+            d_scrap = rel(_float(features.get(scrap_key), baseline[scrap_key]), float(baseline[scrap_key]))
             pred *= 1.0 - 0.12 * d_scrap
     elif "defect" in tf:
         yield_key = next((k for k in baseline if "yield" in k or "fpy" in k), None)
-        if yield_key:
-            d_y = rel(_float(features.get(yield_key), baseline[yield_key]), baseline[yield_key])
+        if yield_key and _is_numeric_value(baseline.get(yield_key)):
+            d_y = rel(_float(features.get(yield_key), baseline[yield_key]), float(baseline[yield_key]))
             pred = base_target * (1.0 - 0.35 * d_y)
             if d_y > 0.05:
                 drivers.append("Lower yield vs baseline increases defect forecast")
@@ -158,7 +217,7 @@ def predict_target_from_operational_inputs(
     else:
         deltas: List[float] = []
         for key, base_val in baseline.items():
-            if key == target:
+            if key == target or not _is_numeric_value(base_val):
                 continue
             b = float(base_val or 0)
             if b <= 0:
@@ -186,8 +245,6 @@ def predict_target_from_operational_inputs(
     if not drivers:
         drivers.append("Forecast anchored to your uploaded operational averages")
 
-    unit = str(meta.get("unit") or "")
-    label = str(meta.get("label") or target.replace("_", " ").title())
     rec = (
         f"Review inputs driving {label}; tighten controls on the largest negative deltas."
         if risk == "High"
@@ -195,9 +252,14 @@ def predict_target_from_operational_inputs(
     )
     spread = abs(rel(current, base_target))
     for key in baseline:
-        if key != target:
-            spread += abs(rel(_float(features.get(key), baseline[key]), baseline[key])) * 0.15
+        if key != target and _is_numeric_value(baseline.get(key)):
+            spread += abs(rel(_float(features.get(key), baseline[key]), float(baseline[key]))) * 0.15
     confidence = round(_clamp(0.8 - spread * 0.1, 0.62, 0.92), 2)
+
+    inputs_used: Dict[str, Any] = {}
+    for k in baseline:
+        raw = features.get(k, baseline.get(k))
+        inputs_used[k] = _float(raw, 0.0) if _is_numeric_value(raw) else raw
 
     return {
         "target_field": target,
@@ -209,8 +271,17 @@ def predict_target_from_operational_inputs(
         "confidence": confidence,
         "drivers": drivers,
         "recommendation": rec,
-        "inputs_used": {k: _float(features.get(k), baseline.get(k, 0)) for k in baseline},
+        "inputs_used": inputs_used,
         "baseline_reference": baseline,
+        "comparison_chart": {
+            "title": f"{label}: baseline vs predicted",
+            "xAxisKey": "name",
+            "series": [{"dataKey": "value", "name": label}],
+            "data": [
+                {"name": "Baseline", "value": round(base_target, 2)},
+                {"name": "Predicted", "value": pred},
+            ],
+        },
     }
 
 
@@ -218,11 +289,14 @@ def build_dynamic_prediction_indicators(prediction: Dict[str, Any]) -> List[Dict
     target = str(prediction.get("target_field") or "")
     label = str(prediction.get("target_label") or "Predicted value")
     unit = str(prediction.get("target_unit") or "")
-    pred = float(prediction.get("predicted_value") or 0)
-    base = float(prediction.get("baseline_target") or 0)
+    pred_raw = prediction.get("predicted_value")
+    base_raw = prediction.get("baseline_target")
+    numeric = _is_numeric_value(pred_raw) and _is_numeric_value(base_raw)
+    pred = float(pred_raw) if numeric else pred_raw
+    base = float(base_raw) if numeric else base_raw
     risk = str(prediction.get("risk_level") or "Low")
     risk_sev = {"High": "error", "Medium": "warning", "Low": "success"}.get(risk, "info")
-    delta = _delta_pct(pred, base)
+    delta = _delta_pct(float(pred), float(base)) if numeric else None
     trend = "up" if delta and delta > 0 else "down" if delta and delta < 0 else "flat"
     higher_bad = "defect" in target.lower() or "scrap" in target.lower() or "downtime" in target.lower()
     if delta is not None and higher_bad:
@@ -232,7 +306,18 @@ def build_dynamic_prediction_indicators(prediction: Dict[str, Any]) -> List[Dict
     else:
         sev = "info"
     conf = float(prediction.get("confidence") or 0.75)
-    return [
+    chart = prediction.get("comparison_chart")
+    if not isinstance(chart, dict) and numeric:
+        chart = {
+            "title": f"{label}: baseline vs predicted",
+            "xAxisKey": "name",
+            "series": [{"dataKey": "value", "name": label}],
+            "data": [
+                {"name": "Baseline", "value": round(float(base), 2)},
+                {"name": "Predicted", "value": round(float(pred), 2)},
+            ],
+        }
+    indicators: List[Dict[str, Any]] = [
         {
             "id": "risk",
             "kind": "status",
@@ -246,8 +331,8 @@ def build_dynamic_prediction_indicators(prediction: Dict[str, Any]) -> List[Dict
             "kind": "metric",
             "label": f"Predicted {label}",
             "value": pred,
-            "unit": unit,
-            "baseline": base,
+            "unit": unit if numeric else "",
+            "baseline": base if numeric else None,
             "delta_pct": delta,
             "trend": trend,
             "severity": sev,
@@ -261,6 +346,17 @@ def build_dynamic_prediction_indicators(prediction: Dict[str, Any]) -> List[Dict
             "severity": "info" if conf >= 0.8 else "warning",
         },
     ]
+    if isinstance(chart, dict) and chart.get("data"):
+        indicators.append(
+            {
+                "id": "comparison_bar",
+                "kind": "barChart",
+                "label": str(chart.get("title") or f"{label} comparison"),
+                "value": "",
+                "chart": chart,
+            }
+        )
+    return indicators
 
 
 def default_features_from_definition(defn: Optional[Dict[str, Any]]) -> Dict[str, float]:

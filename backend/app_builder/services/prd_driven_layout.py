@@ -290,10 +290,23 @@ def build_kpi_items_from_context(
 def should_replace_dashboard_kpis(
     existing_items: List[Dict[str, Any]],
     expected_items: List[Dict[str, Any]],
+    *,
+    requirement: str = "",
 ) -> bool:
     if not expected_items or len(expected_items) < 2:
         return False
     if not existing_items:
+        return True
+    # Prompt said "only these N KPIs" — always enforce that exact set.
+    from app_builder.services.kpi_registry import is_formula_kpi_label, prompt_kpi_cap
+
+    if prompt_kpi_cap(requirement) is not None:
+        return True
+    if any(is_formula_kpi_label(str(i.get("label") or "")) for i in existing_items if isinstance(i, dict)):
+        return True
+    # Duplicate valueKeys (LLM formula label + formal label) → replace.
+    keys = [str(i.get("valueKey") or "") for i in existing_items if isinstance(i, dict)]
+    if keys and len(keys) != len(set(keys)):
         return True
     overlap = kpi_items_overlap(existing_items, expected_items)
     if overlap >= 0.55:

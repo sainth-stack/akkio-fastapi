@@ -44,6 +44,7 @@ Formatting:
 - For each page include only the subsections that apply, using these labels:
   **Purpose:**, **KPIs:**, **Charts:**, **Filters:**, **Actions:**, **Table columns:**
 - Charts: prefix with type — `Line chart:`, `Bar chart:`, `Donut chart:` (one idea per bullet).
+- On **Analytics** pages, every chart title MUST include the word **Trend** (e.g. `Bar chart: Stock Quantity vs Reorder Level Trend by Material`, `Line chart: Inventory Value Trend by Category`). If the user omitted "Trend", rewrite the title to include it — keep the same metrics/dimensions.
 - KPIs: one metric per bullet, using names from the user prompt.
 - Do not duplicate the same widget on every page unless the prompt says so.
 - **KPIs:** subsection ONLY on the Dashboard (or Home/Overview) page — never on other pages. Other pages use Charts, Table columns, Filters, Actions as needed.
@@ -92,6 +93,8 @@ def _page_layout_hint(page: str, requirement: str = "") -> str:
     if re.search(r"\banalytics?\b", low):
         return (
             "Layout: **Charts only** for the metrics in the user prompt. "
+            "Every Analytics chart title MUST include the word **Trend** "
+            "(rewrite user chart names to add Trend if missing; keep the same metrics/axes). "
             "Do not import a maintenance or plant template. "
             "No **Table columns** (tables belong on Dashboard). Omit **Filters** unless the user requested filters."
         )
@@ -225,6 +228,7 @@ Required Markdown outline:
 
 Keep **Process flows / use cases** to at most 3 short bullets under Goals OR omit them.
 Chart bullets must start with Line chart / Bar chart / Donut chart.
+On Analytics pages, every chart title MUST include the word Trend (add it if the user prompt omitted it).
 """
         if observability:
             system_prompt += """

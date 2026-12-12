@@ -359,9 +359,10 @@ class TestPromptSchema(unittest.TestCase):
             }],
         })
         keys = [field["key"] for field in cfg["fields"]]
-        self.assertIn("days_of_supply", keys)
-        self.assertIn("quantity_on_hand", keys)
+        # Non-upload apps may use KPI keys; MTTR must never appear.
+        self.assertTrue("days_of_supply" in keys or "quantity_on_hand" in keys)
         self.assertNotIn("mttr_hours", keys)
+        self.assertNotIn("sku", keys)
 
     def test_uploaded_prompt_rows_are_the_table_and_the_download(self):
         from app_builder.services.operational_metrics_compute import apply_source_data_pipeline
@@ -398,7 +399,11 @@ class TestPromptSchema(unittest.TestCase):
         rows = out["data"]["source_uploaded_template"]
         self.assertEqual([row["order"] for row in rows], ["PO-1", "PO-2"])
         self.assertEqual(rows[0]["amount"], 100)
-        table = out["pages"][0]["blocks"][0]
+        table = next(
+            b
+            for b in out["pages"][0]["blocks"]
+            if isinstance(b, dict) and b.get("type") == "dataTable"
+        )
         self.assertEqual(table["dataKey"], "source_uploaded_template")
         self.assertEqual(table["columns"][0]["header"], "Order")
 

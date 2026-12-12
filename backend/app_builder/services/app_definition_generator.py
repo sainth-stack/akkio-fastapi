@@ -87,17 +87,54 @@ def _normalize_prompt_text(text: str) -> str:
     return t
 
 
+_EXPLICIT_APP_PAGES = frozenset(
+    {
+        "dashboard",
+        "analytics",
+        "predict",
+        "observability",
+        "reports",
+        "data",
+        "home",
+        "overview",
+        "insights",
+        "settings",
+    }
+)
+
+
+def _is_junk_screen_title(title: str) -> bool:
+    t = (title or "").strip().lower()
+    if not t:
+        return True
+    if t.startswith("(") or t.endswith("):") or t.endswith(")"):
+        return True
+    if "exact name" in t or t in {"order", "order):", "names", "and order"}:
+        return True
+    return False
+
+
 def _screens_from_numbered_prompt_list(text: str) -> List[Dict[str, str]]:
-    """Parse '1. **Dashboard:** …' style page lists in the user prompt."""
+    """Parse 'Screens:\\n1. Dashboard' / '1. **Dashboard:**' style page lists."""
     text = _normalize_prompt_text(text)
     if not text:
         return []
+    # Prefer the dedicated Screens block so KPI/chart numbered lists are ignored.
+    block_match = re.search(
+        r"(?is)(?:^|\n)\s*screens?\s*(?:\([^)\n]*\))?\s*:?\s*\n"
+        r"((?:\s*\d+[\.\)]\s*.+\n?)+?)"
+        r"(?=\n\s*(?:dashboard|analytics|predict|observability|pages?|kpis?)\b|\Z)",
+        text,
+    )
+    scope = block_match.group(1) if block_match else text
     out: List[Dict[str, str]] = []
     for m in re.finditer(
-        r"(?m)^\s*\d+[\.\)]\s*\**\s*([A-Za-z][A-Za-z0-9\s/&-]{1,40}?)\s*\**\s*:",
-        text,
+        r"(?m)^\s*\d+[\.\)]\s*\**\s*([A-Za-z][A-Za-z0-9\s/&-]{1,40}?)\s*\**\s*:?\s*$",
+        scope,
     ):
-        title = m.group(1).strip()
+        title = m.group(1).strip().rstrip(":")
+        if _is_junk_screen_title(title):
+            continue
         if _is_nav_screen_title(title):
             out.append({"id": _slug(title), "title": title, "purpose": title})
     return out
@@ -146,8 +183,13 @@ def _is_plausible_app_page_name(name: str) -> bool:
     """Nav screen title — not an LLM/RAG/Predict capability phrase."""
     n = re.sub(r"^\d+[\).\s]+", "", (name or "").strip())
     n = re.sub(r"\s+screen(s)?$", "", n, flags=re.I).strip()
+    if _is_junk_screen_title(n):
+        return False
     if not _is_nav_screen_title(n):
         return False
+    # Explicit short page names from the user prompt (incl. Predict / Observability).
+    if n.lower() in _EXPLICIT_APP_PAGES or _slug(n) in _EXPLICIT_APP_PAGES:
+        return True
     if re.search(r"\brag(\s+chat)?\b", n, re.I):
         return True
     if _CAPABILITY_NOT_PAGE.search(n):
@@ -227,7 +269,12 @@ def _screens_from_requirement_phrase(text: str) -> List[Dict[str, str]]:
     comma = _screens_from_comma_page_list(text)
     if len(comma) >= 2:
         return comma
-    paren = _screens_from_parenthetical_list(text)
+    # Skip meta parentheticals like "(exact names and order)".
+    paren = [
+        s
+        for s in _screens_from_parenthetical_list(text)
+        if not _is_junk_screen_title(str(s.get("title") or ""))
+    ]
     if len(paren) >= 2:
         return paren
     pages_list = re.search(r"with\s+\d+\s+pages?\s*:\s*([^.;\n]+)", text, re.I)
@@ -343,12 +390,13 @@ def _screens_from_blueprint_nav(blueprint: Any) -> List[Dict[str, str]]:
 def _dedupe_screens(screens: List[Dict[str, str]]) -> List[Dict[str, str]]:
     seen: set = set()
     out: List[Dict[str, str]] = []
+    allowed_reserved = frozenset({"predict", "observability", "rag_chat"})
     for s in screens:
         title = str(s.get("title") or "")
         if not _is_plausible_app_page_name(title):
             continue
         sid = s.get("id") or _slug(title or "page")
-        if (sid in _RESERVED_SCREEN_IDS and sid != "rag_chat") or sid in seen:
+        if (sid in _RESERVED_SCREEN_IDS and sid not in allowed_reserved) or sid in seen:
             continue
         seen.add(sid)
         out.append({**s, "id": sid})
@@ -396,6 +444,12 @@ def extract_screens_from_plan(
     screens = screens[:8]
     if screens and screens[0]["id"] != "dashboard" and "dashboard" in screens[0]["title"].lower():
         screens[0]["id"] = "dashboard"
+    # Prose like "vendor dashboard with … analytics, and predict" often omits Dashboard
+    # as a listed screen — keep it as the home page when the word appears.
+    ids = {str(s.get("id") or "") for s in screens}
+    blob = combined.lower()
+    if "dashboard" in blob and "dashboard" not in ids:
+        screens = [{"id": "dashboard", "title": "Dashboard", "purpose": "Dashboard"}, *screens][:8]
     return screens
 
 

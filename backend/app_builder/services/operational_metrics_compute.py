@@ -248,9 +248,19 @@ def _compute_kpi_value(label: str, value_key: str, rows: List[Dict[str, Any]]) -
             if str(r.get("status") or "").lower()
             in ("draft", "approved", "in transit", "open", "pending")
         ]
-        if "spend" in lab or "value" in lab:
-            total = sum(_num(r.get("order_value")) or 0 for r in rows)
-            if total:
+        if "spend" in lab or "value" in lab or value_key in (
+            "total_primary_spend",
+            "total_spend",
+            "total_primary_measure",
+        ):
+            for field in ("annual_spend_inr_lakh", "spend", "order_value", "amount"):
+                if not rows or field not in rows[0]:
+                    continue
+                total = sum(_num(r.get(field)) or 0 for r in rows)
+                if not total:
+                    continue
+                if "inr_lakh" in field or field == "annual_spend_inr_lakh":
+                    return f"₹{total:,.0f} L"
                 if total >= 1_000_000:
                     return f"${total / 1_000_000:.1f}M"
                 return f"${total:,.0f}"
@@ -261,9 +271,11 @@ def _compute_kpi_value(label: str, value_key: str, rows: List[Dict[str, Any]]) -
                 return f"{sum(nums) / len(nums):.1f}d"
         if "open" in lab:
             return _fmt_count(len(open_rows) or len(rows))
-        return _fmt_count(len(rows))
+        # Don't treat "Total Procurement Spend" as a PO count.
+        if not re.search(r"\b(spend|value|amount)\b", lab):
+            return _fmt_count(len(rows))
 
-    if "order" in lab and "total" not in lab:
+    if re.search(r"\border\b", lab) and "total" not in lab and "procurement" not in lab:
         return _fmt_count(len(rows))
 
     if value_key == "total_records" or (_slug(label) == "records" and value_key in ("total_records", "record_count")):
@@ -390,7 +402,18 @@ def _compute_kpi_value(label: str, value_key: str, rows: List[Dict[str, Any]]) -
                 if n is not None:
                     vals.append(n)
     if vals:
-        return _fmt_count(sum(vals) / len(vals))
+        # Totals / spend / procurement → sum; rates / averages → mean.
+        if re.search(r"\b(total|sum|spend|procurement|annual)\b", lab) and not re.search(
+            r"\b(avg|average|mean|pct|rate|otd|delivery|defect)\b", lab
+        ):
+            total = sum(vals)
+            if "inr_lakh" in (value_key or "") or "lakh" in lab or "spend" in lab:
+                return f"₹{total:,.0f} L"
+            return _fmt_count(total) if abs(total - round(total)) < 1e-9 else f"{total:,.1f}"
+        avg = sum(vals) / len(vals)
+        if "pct" in (value_key or "") or "rate" in (value_key or "") or "%" in lab:
+            return _fmt_pct(avg)
+        return f"{avg:,.1f}"
     return _fmt_count(len(rows))
 
 
@@ -890,11 +913,20 @@ def _aggregate_by_dimension(
 
 
 def _ensure_minimum_dashboard_charts(out: Dict[str, Any], rows: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """If dashboard only has KPIs, add default charts so the page is not empty."""
+    """Legacy inventory filler — never invent charts for upload / prompt-driven apps."""
     from app_builder.services.page_layout_intent import resolve_dashboard_page_id
     from app_builder.services.sap_similar_tickets import is_sap_similarity_app
 
     if is_sap_similarity_app(out):
+        return out
+
+    meta = out.get("meta") if isinstance(out.get("meta"), dict) else {}
+    # Upload / prompt apps already declare KPIs + tables (and put trends on Analytics).
+    if (
+        str(meta.get("dataModel") or "") == "upload_profile_v1"
+        or str(meta.get("dataSource") or "").lower() in {"upload", "prompt"}
+        or str(meta.get("dataTruth") or "").lower() in {"upload", "prompt"}
+    ):
         return out
 
     if not rows:
@@ -908,6 +940,9 @@ def _ensure_minimum_dashboard_charts(out: Dict[str, Any], rows: List[Dict[str, A
     if not dash_id:
         return out
     sample = rows[0]
+    # Only for inventory-shaped rows — never dump warehouse charts onto vendor/sales apps.
+    if "warehouse" not in sample and "quantity_on_hand" not in sample and "on_hand" not in sample:
+        return out
     new_pages = []
     for page in pages:
         if not isinstance(page, dict) or str(page.get("id") or "") != dash_id:
@@ -1087,6 +1122,11 @@ def recompute_derived_data(defn: Dict[str, Any]) -> Dict[str, Any]:
                 continue
 
             if btype == "kpiRow":
+                from app_builder.services.kpi_registry import (
+                    dedupe_kpi_items_by_value_key,
+                    prompt_kpi_cap,
+                )
+
                 bundle: Dict[str, str] = {}
                 items = list(block.get("items") or [])
                 items = [
@@ -1096,7 +1136,12 @@ def recompute_derived_data(defn: Dict[str, Any]) -> Dict[str, Any]:
                     and not _KPI_LABEL_SKIP.search(
                         f"{it.get('label') or ''} {it.get('valueKey') or ''}"
                     )
-                ][: _MAX_KPI_ITEMS]
+                ]
+                req = str((out.get("meta") or {}).get("requirement") or "")
+                items = dedupe_kpi_items_by_value_key(
+                    items,
+                    cap=prompt_kpi_cap(req) or _MAX_KPI_ITEMS,
+                )
                 colors = ("primary", "success", "warning", "error", "info", "default")
                 for item in items:
                     if not isinstance(item, dict):
@@ -1123,17 +1168,7 @@ def recompute_derived_data(defn: Dict[str, Any]) -> Dict[str, Any]:
                         label = str(item.get("label") or "")
                         vk = str(item.get("valueKey") or _slug(label))
                         bundle[vk] = _compute_kpi_value(label, vk, rows)
-                if not items:
-                    # Fallback KPIs from common quality / maintenance metrics
-                    fallbacks = [
-                        ("First Pass Yield (FPY)", "first_pass_yield_pct"),
-                        ("Defect Rate", "defect_rate_pct"),
-                        ("Units Inspected", "units_inspected"),
-                    ]
-                    for i, (lab, vk) in enumerate(fallbacks):
-                        if rows and vk in rows[0]:
-                            items.append({"label": lab, "valueKey": vk, "color": colors[i % len(colors)]})
-                            bundle[vk] = _compute_kpi_value(lab, vk, rows)
+                # No invented KPI fallbacks — empty kpiRow stays empty if prompt/LLM gave none.
                 block["items"] = items
                 bag[dk] = bundle
                 continue

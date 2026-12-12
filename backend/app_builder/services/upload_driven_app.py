@@ -88,6 +88,145 @@ def _kpi_items_for_profile(profile: Dict[str, Any]) -> List[Dict[str, Any]]:
     return items[:6]
 
 
+def _field_set(profile: Dict[str, Any]) -> set:
+    return {
+        str(c.get("field") or "")
+        for c in (profile.get("columns") or [])
+        if isinstance(c, dict) and c.get("field")
+    }
+
+
+def _source_field_for_kpi(
+    value_key: str,
+    label: str,
+    profile: Dict[str, Any],
+) -> str:
+    """Map a dashboard KPI aggregate key/label onto an uploaded numeric column."""
+    fields = _field_set(profile)
+    blob = f"{value_key} {label}".lower()
+    candidates: List[str] = []
+    if re.search(r"on[-_ ]?time|otd|\bdelivery\b", blob):
+        candidates = [
+            "on_time_delivery_pct",
+            "otd_pct",
+            "delivery_pct",
+            "on_time_pct",
+        ]
+    elif re.search(r"defect|scrap|reject|quality", blob):
+        candidates = ["defect_rate_pct", "defect_pct", "scrap_rate", "reject_rate"]
+    elif re.search(r"spend|procurement|revenue|amount|cost", blob):
+        candidates = [
+            "annual_spend_inr_lakh",
+            "spend",
+            "amount",
+            "order_value",
+            "procurement_spend",
+            "revenue",
+        ]
+    elif re.search(r"rating|score", blob):
+        candidates = [f for f in fields if "rating" in f or "score" in f]
+    elif re.search(r"order|po\b", blob):
+        candidates = ["purchase_orders", "orders", "po_count", "order_count"]
+    elif re.search(r"lead.?time", blob):
+        candidates = ["lead_time_days", "lead_time", "avg_lead_time"]
+    elif re.search(r"quantity|units|on_hand|stock", blob):
+        candidates = ["quantity_on_hand", "quantity", "units", "on_hand"]
+    for field in candidates:
+        if field in fields:
+            return field
+    # Prefer profile measures that match tokens in the KPI.
+    for measure in profile.get("measures") or []:
+        m = str(measure)
+        if m in fields and any(tok and tok in m for tok in re.findall(r"[a-z0-9]+", blob) if len(tok) > 3):
+            return m
+    primary = str(profile.get("primaryMeasure") or "")
+    if primary in fields:
+        return primary
+    rates = [str(c.get("field")) for c in profile.get("columns") or [] if isinstance(c, dict) and c.get("role") == "rate"]
+    for r in rates:
+        if r in fields:
+            return r
+    return ""
+
+
+def _dashboard_charts_from_kpis(
+    kpi_items: List[Dict[str, Any]],
+    profile: Dict[str, Any],
+) -> List[Dict[str, Any]]:
+    """Three overview charts tied to dashboard KPIs — generic manufacturing layout."""
+    category = str(profile.get("primaryCategory") or "")
+    label_dim = str(profile.get("primaryLabel") or "")
+    fields = _field_set(profile)
+    if category not in fields:
+        category = next((f for f in ("category", "status", "risk_level", "warehouse") if f in fields), "")
+    if label_dim not in fields:
+        label_dim = next(
+            (f for f in ("vendor_name", "name", "sku", "product", "machine") if f in fields),
+            category,
+        )
+
+    charts: List[Dict[str, Any]] = []
+    used_series: set = set()
+    for i, item in enumerate(kpi_items[:3]):
+        if not isinstance(item, dict):
+            continue
+        series = _source_field_for_kpi(
+            str(item.get("valueKey") or ""),
+            str(item.get("label") or ""),
+            profile,
+        )
+        if not series or series in used_series:
+            continue
+        used_series.add(series)
+        series_name = series.replace("_", " ").title()
+        kpi_label = str(item.get("label") or series_name)
+        # Spend / totals → distribution; rates / quality → compare by category or entity.
+        if re.search(r"spend|amount|revenue|cost|procurement", series, re.I):
+            if category:
+                charts.append(
+                    {
+                        "type": "pieChart",
+                        "title": f"{kpi_label} by {category.replace('_', ' ')}",
+                        "dataKey": f"chart_dashboard_kpi_{i}_{category}",
+                        "categoryKey": category,
+                        "valueKey": series,
+                    }
+                )
+            elif label_dim:
+                charts.append(
+                    {
+                        "type": "barChart",
+                        "title": f"{kpi_label} by {label_dim.replace('_', ' ')}",
+                        "dataKey": f"chart_dashboard_kpi_{i}_{label_dim}",
+                        "xAxisKey": label_dim,
+                        "series": [{"dataKey": series, "name": series_name}],
+                    }
+                )
+        else:
+            x_key = category or label_dim
+            if not x_key:
+                continue
+            charts.append(
+                {
+                    "type": "barChart",
+                    "title": f"{kpi_label} by {x_key.replace('_', ' ')}",
+                    "dataKey": f"chart_dashboard_kpi_{i}_{x_key}",
+                    "xAxisKey": x_key,
+                    "series": [{"dataKey": series, "name": series_name}],
+                }
+            )
+    # If fewer than 3 KPI charts, pad with profile defaults (still ≤3).
+    if len(charts) < 3:
+        for block in _chart_blocks_for_profile(profile, "dashboard"):
+            if len(charts) >= 3:
+                break
+            dk = str(block.get("dataKey") or "")
+            if any(str(c.get("dataKey")) == dk for c in charts):
+                continue
+            charts.append(block)
+    return charts[:3]
+
+
 def _chart_blocks_for_profile(profile: Dict[str, Any], page_id: str) -> List[Dict[str, Any]]:
     if is_support_ticket_profile(profile):
         dash, analytics = support_chart_blocks(profile)
@@ -143,7 +282,6 @@ def _chart_blocks_for_profile(profile: Dict[str, Any], page_id: str) -> List[Dic
 def _default_navigation(include_predict: bool) -> List[Dict[str, Any]]:
     nav = [
         {"label": "Dashboard", "path": "/", "icon": "Dashboard", "pageId": "dashboard"},
-        {"label": "Data", "path": "/data", "icon": "TableChart", "pageId": "data"},
         {"label": "Analytics", "path": "/analytics", "icon": "Insights", "pageId": "analytics"},
     ]
     if include_predict:
@@ -162,56 +300,44 @@ def _scaffold_pages(
         or is_support_ticket_profile(profile)
     )
     nav = _default_navigation(include_predict)
-    kpi_items = _kpi_items_for_profile(profile)
+    from app_builder.services.kpi_registry import dashboard_kpi_items_from_prompt
+
+    prompt_kpis = dashboard_kpi_items_from_prompt(requirement=requirement, page_title="Dashboard", page_id="dashboard")
+    kpi_items = prompt_kpis or _kpi_items_for_profile(profile)
     if is_support_ticket_profile(profile):
         dash_charts, analytics_charts = support_chart_blocks(profile)
     else:
-        dash_charts = _chart_blocks_for_profile(profile, "dashboard")[:2]
+        dash_charts = _dashboard_charts_from_kpis(kpi_items, profile) or _chart_blocks_for_profile(
+            profile, "dashboard"
+        )[:3]
         analytics_charts = _chart_blocks_for_profile(profile, "analytics")
 
+    prompt_analytics = _analytics_charts_from_prompt(requirement, profile)
+    # Prefer prompt Trend charts; otherwise profile analytics — never invent a junk "Top values" chart.
+    analytics_blocks = prompt_analytics or analytics_charts
     pages: List[Dict[str, Any]] = [
         {
             "id": "dashboard",
             "title": "Dashboard",
-            "subtitle": "KPIs and breakdowns from your upload",
+            "subtitle": "KPIs and uploaded rows",
             "blocks": [
                 {"type": "kpiRow", "dataKey": "kpis_dashboard", "items": kpi_items},
                 *dash_charts,
-            ],
-        },
-        {
-            "id": "data",
-            "title": "Data",
-            "subtitle": "Uploaded rows",
-            "blocks": [
+                # Table on dashboard by default — no extra Data nav item.
                 {
                     "type": "dataTable",
                     "title": "Source data",
                     "dataKey": SOURCE_KEY,
                     "columns": column_defs,
                     "searchable": True,
-                }
+                },
             ],
         },
         {
             "id": "analytics",
             "title": "Analytics",
-            "subtitle": "Aggregates from source",
-            "blocks": analytics_charts
-            or [
-                {
-                    "type": "barChart",
-                    "title": "Top values",
-                    "dataKey": "chart_analytics_top",
-                    "xAxisKey": profile.get("primaryLabel") or "name",
-                    "series": [
-                        {
-                            "dataKey": profile.get("primaryMeasure") or "value",
-                            "name": "Value",
-                        }
-                    ],
-                }
-            ],
+            "subtitle": "Trends from uploaded rows",
+            "blocks": analytics_blocks,
         },
     ]
     if include_predict:
@@ -251,10 +377,38 @@ def align_pages_to_prompt_screens(
     screens = extract_screens_from_plan(requirement=requirement or "")
     if len(screens) < 2:
         return defn
+    # Never drop an existing Dashboard when prompt prose only listed Analytics/Predict.
+    screen_ids = {str(s.get("id") or "") for s in screens}
+    if "dashboard" not in screen_ids and any(
+        isinstance(p, dict) and str(p.get("id") or "") == "dashboard" for p in (defn.get("pages") or [])
+    ):
+        screens = [{"id": "dashboard", "title": "Dashboard", "purpose": "Dashboard"}, *screens]
+
+    def _page_is_junk(p: Dict[str, Any]) -> bool:
+        title = str(p.get("title") or "")
+        pid = str(p.get("id") or "")
+        return bool(
+            re.search(r"exact name|^\(|\):$", title, re.I)
+            or pid in {"exact_names", "order"}
+        )
 
     pages_in = [p for p in (defn.get("pages") or []) if isinstance(p, dict)]
     by_id = {str(p.get("id") or ""): p for p in pages_in}
     by_title = {str(p.get("title") or "").strip().lower(): p for p in pages_in}
+
+    # LLM often mis-parses "Screens (exact names..." into junk page ids — reuse that content.
+    salvage = next(
+        (
+            p
+            for p in pages_in
+            if _page_is_junk(p)
+            and any(
+                isinstance(b, dict) and b.get("type") in ("kpiRow", "dataTable", "barChart", "pieChart", "lineChart")
+                for b in (p.get("blocks") or [])
+            )
+        ),
+        None,
+    )
 
     aligned: List[Dict[str, Any]] = []
     used: set = set()
@@ -262,8 +416,11 @@ def align_pages_to_prompt_screens(
         sid = str(screen.get("id") or "")
         title = str(screen.get("title") or sid)
         existing = by_id.get(sid) or by_title.get(title.lower())
-        if existing:
+        if existing and not _page_is_junk(existing):
             page = {**existing, "id": sid or existing.get("id"), "title": title}
+        elif sid in {"dashboard", "home", "overview"} and salvage is not None:
+            page = {**salvage, "id": sid, "title": title}
+            used.add(str(salvage.get("id") or ""))
         else:
             page = {
                 "id": sid,
@@ -276,7 +433,7 @@ def align_pages_to_prompt_screens(
 
     for extra_id in ("predict", "observability"):
         extra = by_id.get(extra_id)
-        if extra and extra_id not in used:
+        if extra and extra_id not in used and not _page_is_junk(extra):
             aligned.append(extra)
             used.add(extra_id)
 
@@ -355,100 +512,342 @@ def _rebuild_upload_navigation(pages: List[Dict[str, Any]]) -> List[Dict[str, An
     return nav
 
 
+def _prompt_screen_ids(requirement: str) -> List[str]:
+    from app_builder.services.app_definition_generator import extract_screens_from_plan
+
+    screens = extract_screens_from_plan(requirement=requirement or "")
+    return [str(s.get("id") or "") for s in screens if s.get("id")]
+
+
+def _pick_profile_field(profile: Dict[str, Any], *candidates: str) -> str:
+    fields = {
+        str(c.get("field") or "")
+        for c in (profile.get("columns") or [])
+        if isinstance(c, dict) and c.get("field")
+    }
+    for cand in candidates:
+        if cand in fields:
+            return cand
+    for cand in candidates:
+        for field in fields:
+            if cand and cand in field:
+                return field
+    return ""
+
+
+def _ensure_trend_in_title(title: str) -> str:
+    """Analytics chart titles always include Trend (generation contract + prompt parse)."""
+    raw = (title or "").strip().rstrip(".")
+    if not raw:
+        return raw
+    if re.search(r"\btrend\b", raw, re.I):
+        return raw
+    # Insert before trailing "by <dimension>" when present: "Value by Category" → "Value Trend by Category"
+    m = re.search(r"(?i)^(.+?)\s+(by\s+.+)$", raw)
+    if m:
+        return f"{m.group(1).rstrip()} Trend {m.group(2)}"
+    return f"{raw} Trend"
+
+
+def _analytics_series_and_axis(title: str, profile: Dict[str, Any]) -> tuple[str, List[str], str]:
+    """Map an Analytics chart title onto x-axis + one or more uploaded series fields."""
+    low = (title or "").lower()
+    category = str(profile.get("primaryCategory") or "") or _pick_profile_field(
+        profile, "category", "status", "risk_level", "warehouse"
+    )
+    label = str(profile.get("primaryLabel") or "") or _pick_profile_field(
+        profile, "material", "vendor_name", "name", "sku", "item"
+    )
+    measure = str(profile.get("primaryMeasure") or "") or _pick_profile_field(
+        profile, "stock_qty", "annual_spend_inr_lakh", "spend", "amount"
+    )
+
+    if "defect" in low:
+        return "barChart", [_pick_profile_field(profile, "defect_rate_pct", "defect_pct") or "defect_rate_pct"], (
+            "category" if "categor" in low else category or label
+        )
+    if "on-time" in low or "otd" in low or "delivery" in low:
+        return "barChart", [
+            _pick_profile_field(profile, "on_time_delivery_pct", "otd_pct") or "on_time_delivery_pct"
+        ], ("category" if "categor" in low else category or label)
+    if "spend" in low or "procurement" in low:
+        return "barChart", [measure or "annual_spend_inr_lakh"], (
+            "risk_level" if "risk" in low else category or label
+        )
+    if "lead time" in low or "lead_time" in low:
+        return "barChart", [_pick_profile_field(profile, "lead_time_days", "lead_time") or "lead_time_days"], (
+            "warehouse" if "warehouse" in low else category or label
+        )
+    if "inventory value" in low or ("value" in low and "categor" in low):
+        # Value often = qty × cost; prefer stock_qty for category bars when no value col.
+        series = _pick_profile_field(profile, "inventory_value", "stock_value", "stock_qty", measure) or measure
+        return "barChart", [series], (category or label)
+    if "reorder" in low or ("stock" in low and "vs" in low):
+        stock = _pick_profile_field(profile, "stock_qty", "quantity_on_hand", "quantity") or "stock_qty"
+        reorder = _pick_profile_field(profile, "reorder_level", "reorder_point") or "reorder_level"
+        x_key = "material" if "material" in low else (label or category)
+        x_key = _pick_profile_field(profile, x_key, "material", "sku", "name") or x_key
+        return "barChart", [stock, reorder], x_key
+    if "stock" in low or "quantity" in low or "qty" in low:
+        series = _pick_profile_field(profile, "stock_qty", "quantity_on_hand", "quantity") or measure
+        x_key = label if "material" in low or "item" in low or "sku" in low else (category or label)
+        return "barChart", [series], x_key
+
+    # Generic: measure by category/label; time words → line.
+    x_key = category or label
+    if "warehouse" in low:
+        x_key = _pick_profile_field(profile, "warehouse") or x_key
+    if "material" in low:
+        x_key = _pick_profile_field(profile, "material", "sku", "name") or x_key
+    if any(w in low for w in ("period", "over time", "trend", "month", "week", "daily")):
+        return "lineChart", [measure or "value"], "period"
+    return "barChart", [measure or "value"], x_key
+
+
+def _analytics_charts_from_prompt(
+    requirement: str,
+    profile: Dict[str, Any],
+) -> List[Dict[str, Any]]:
+    """Build Analytics charts from the prompt Analytics section (Trend or named charts)."""
+    req = requirement or ""
+    # Prefer an Analytics *section* heading, not the "2. Analytics" screen list row.
+    m = re.search(
+        r"(?is)(?:^|\n)\s*analytics\s*[—\-–:][^\n]*\n"
+        r"((?:\s*\d+[\.\)]\s*.+\n?)+?)"
+        r"(?=\n\s*(?:predict|observability|dashboard|use only)\b|\Z)",
+        req,
+    )
+    in_analytics_section = bool(m)
+    if m:
+        block = m.group(1)
+    else:
+        # Fallback: numbered lines that look like charts (Trend / by / vs).
+        lines = re.findall(
+            r"(?m)^\s*\d+[\.\)]\s*(.+(?:\btrend\b|\bby\b|\bvs\b).+)$",
+            req,
+            flags=re.I,
+        )
+        block = "\n".join(f"{i+1}. {line}" for i, line in enumerate(lines))
+
+    blocks: List[Dict[str, Any]] = []
+    for i, line in enumerate(re.findall(r"(?m)^\s*\d+[\.\)]\s*(.+)$", block)):
+        title = re.split(r"\s+[—\-–]\s+", line.strip(), maxsplit=1)[0].strip().rstrip(".")
+        if not title:
+            continue
+        low = title.lower()
+        # Skip screen/KPI noise; when inside Analytics section keep chart-like titles
+        # even without the word "Trend" (inventory: "Value by Category", "X vs Y by Z").
+        if not in_analytics_section and "trend" not in low:
+            continue
+        if re.match(r"^(dashboard|analytics|predict|observability|data)\b", low):
+            continue
+        if re.search(r"\bonly these\b|\bno other\b|\bno kpi\b", low):
+            continue
+        chart_type, series_keys, x_key = _analytics_series_and_axis(title, profile)
+        series_keys = [k for k in series_keys if k]
+        if not series_keys:
+            continue
+        title = _ensure_trend_in_title(title)
+        slug = re.sub(r"[^a-z0-9]+", "_", title.lower()).strip("_")[:48] or f"chart_{i}"
+        time_axis = x_key in {"period", "date", "month", "week", "day", "timestamp"}
+        if time_axis:
+            chart_type = "lineChart"
+        elif chart_type == "lineChart" and not time_axis:
+            chart_type = "barChart"
+        blocks.append(
+            {
+                "type": chart_type,
+                "title": title,
+                "dataKey": f"chart_analytics_{slug}",
+                "xAxisKey": x_key or "category",
+                "series": [
+                    {
+                        "dataKey": key,
+                        "name": key.replace("_", " ").title(),
+                    }
+                    for key in series_keys
+                ],
+            }
+        )
+    # Guarantee ≥1 bar when charts are categorical comparisons.
+    if blocks and all(b.get("type") == "lineChart" for b in blocks):
+        blocks[-1]["type"] = "barChart"
+    return blocks[:6]
+
+
 def _ensure_nav_and_secondary_pages(
     defn: Dict[str, Any],
     profile: Dict[str, Any],
     column_defs: List[Dict[str, Any]],
     requirement: str,
 ) -> Dict[str, Any]:
-    """Guarantee Data / Analytics / Predict exist for every upload-driven app."""
+    """Align pages to prompt screens only — no default Data page / junk nav."""
     out = align_pages_to_prompt_screens(defn, requirement)
     pages = [p for p in (out.get("pages") or []) if isinstance(p, dict)]
     if not pages:
         return out
 
-    include_predict = (
-        _wants_predict(requirement)
-        or len(profile.get("measures") or []) >= 2
-        or is_support_ticket_profile(profile)
+    def _is_junk_page(p: Dict[str, Any]) -> bool:
+        title = str(p.get("title") or "")
+        pid = str(p.get("id") or "")
+        return bool(
+            re.search(r"exact name|^\(|\):$", title, re.I)
+            or pid in {"exact_names", "order"}
+        )
+
+    # Salvage KPI/table content from junk LLM home pages before dropping them.
+    salvage_home = next(
+        (
+            p
+            for p in pages
+            if _is_junk_page(p)
+            and any(
+                isinstance(b, dict) and b.get("type") in ("kpiRow", "dataTable")
+                for b in (p.get("blocks") or [])
+            )
+        ),
+        None,
     )
-    if is_support_ticket_profile(profile):
-        dash_charts, analytics_charts = support_chart_blocks(profile)
-    else:
-        dash_charts = _chart_blocks_for_profile(profile, "dashboard")[:2]
-        analytics_charts = _chart_blocks_for_profile(profile, "analytics")
 
-    table_block = {
-        "type": "dataTable",
-        "title": "Source data",
-        "dataKey": SOURCE_KEY,
-        "columns": column_defs,
-        "searchable": True,
-    }
+    pages = [p for p in pages if not _is_junk_page(p)]
 
-    if not _has_page(pages, "data", "uploaded data", "source data"):
-        # Prefer a dedicated Data page even if the dashboard already shows a table.
-        pages.append(
-            {
-                "id": "data",
-                "title": "Data",
-                "subtitle": "Uploaded rows",
-                "blocks": [dict(table_block)],
-            }
-        )
+    prompt_ids = _prompt_screen_ids(requirement)
+    explicit = len(prompt_ids) >= 2
+    analytics_charts = _analytics_charts_from_prompt(requirement, profile)
+    if not analytics_charts and is_support_ticket_profile(profile):
+        _, analytics_charts = support_chart_blocks(profile)
 
-    if not _has_page(pages, "analytics", "analytic"):
-        blocks = list(analytics_charts) if analytics_charts else list(dash_charts)
-        if not blocks:
-            blocks = [
-                {
-                    "type": "barChart",
-                    "title": "Top values",
-                    "dataKey": "chart_analytics_top",
-                    "xAxisKey": profile.get("primaryLabel") or "name",
-                    "series": [
+    if explicit:
+        # Only keep / add pages the prompt named.
+        by_id = {str(p.get("id") or ""): p for p in pages}
+        by_title = {str(p.get("title") or "").strip().lower(): p for p in pages}
+        rebuilt: List[Dict[str, Any]] = []
+        for sid in prompt_ids:
+            page = by_id.get(sid) or by_title.get(sid.replace("_", " "))
+            if page:
+                rebuilt.append({**page, "id": sid, "title": page.get("title") or sid.replace("_", " ").title()})
+                continue
+            if sid == "analytics":
+                rebuilt.append(
+                    {
+                        "id": "analytics",
+                        "title": "Analytics",
+                        "subtitle": "Trends from uploaded rows",
+                        "blocks": list(analytics_charts),
+                    }
+                )
+            elif sid == "predict":
+                rebuilt.append(
+                    {
+                        "id": "predict",
+                        "title": "Predict",
+                        "subtitle": "What-if scenarios",
+                        "blocks": [{"type": "text", "content": "", "hidden": True}],
+                    }
+                )
+            elif sid == "observability":
+                rebuilt.append(
+                    {
+                        "id": "observability",
+                        "title": "Observability",
+                        "subtitle": "LLM usage",
+                        "blocks": [{"type": "text", "content": "", "hidden": True}],
+                    }
+                )
+            elif sid in {"dashboard", "home", "overview"}:
+                # Prefer salvaged LLM home (mis-parsed "exact names") then first leftover page.
+                home = salvage_home or next(
+                    (
+                        p
+                        for p in pages
+                        if str(p.get("id") or "") not in {x.get("id") for x in rebuilt}
+                        and str(p.get("id") or "")
+                        not in {"analytics", "predict", "observability", "data"}
+                    ),
+                    None,
+                )
+                if home:
+                    rebuilt.append({**home, "id": "dashboard", "title": "Dashboard"})
+                else:
+                    rebuilt.append(
                         {
-                            "dataKey": profile.get("primaryMeasure") or "value",
-                            "name": "Value",
+                            "id": "dashboard",
+                            "title": "Dashboard",
+                            "subtitle": "KPIs and uploaded rows",
+                            "blocks": [
+                                {
+                                    "type": "dataTable",
+                                    "title": "Source data",
+                                    "dataKey": SOURCE_KEY,
+                                    "columns": column_defs,
+                                    "searchable": True,
+                                }
+                            ],
                         }
-                    ],
+                    )
+            elif sid == "data":
+                rebuilt.append(
+                    {
+                        "id": "data",
+                        "title": "Data",
+                        "subtitle": "Uploaded rows",
+                        "blocks": [
+                            {
+                                "type": "dataTable",
+                                "title": "Source data",
+                                "dataKey": SOURCE_KEY,
+                                "columns": column_defs,
+                                "searchable": True,
+                            }
+                        ],
+                    }
+                )
+        pages = rebuilt or pages
+    else:
+        # Legacy: fill Analytics / Predict when missing, but never invent Data.
+        if not _has_page(pages, "analytics", "analytic"):
+            pages.append(
+                {
+                    "id": "analytics",
+                    "title": "Analytics",
+                    "subtitle": "Trends from uploaded rows",
+                    "blocks": list(analytics_charts)
+                    or _chart_blocks_for_profile(profile, "analytics"),
                 }
-            ]
-        pages.append(
-            {
-                "id": "analytics",
-                "title": "Analytics",
-                "subtitle": "Aggregates from source",
-                "blocks": blocks,
-            }
-        )
-
-    if include_predict and not _has_page(pages, "predict", "forecast", "what-if"):
-        pages.append(
-            {
-                "id": "predict",
-                "title": "Predict",
-                "subtitle": "What-if scenarios on numeric columns",
-                "blocks": [{"type": "text", "content": "", "hidden": True}],
-            }
-        )
+            )
+        if (
+            _wants_predict(requirement) or is_support_ticket_profile(profile)
+        ) and not _has_page(pages, "predict", "forecast", "what-if"):
+            pages.append(
+                {
+                    "id": "predict",
+                    "title": "Predict",
+                    "subtitle": "What-if scenarios on numeric columns",
+                    "blocks": [{"type": "text", "content": "", "hidden": True}],
+                }
+            )
 
     nav = _rebuild_upload_navigation(pages)
-    by_id = {str(p.get("id") or ""): p for p in pages}
-    ordered_pages = []
-    seen = set()
-    for item in nav:
-        pid = str(item.get("pageId") or "")
-        page = by_id.get(pid)
-        if page and pid not in seen:
-            ordered_pages.append(page)
-            seen.add(pid)
-    for page in pages:
-        pid = str(page.get("id") or "")
-        if pid not in seen:
-            ordered_pages.append(page)
-            seen.add(pid)
-    out["pages"] = ordered_pages
+    # When prompt listed screens, force nav order to that list.
+    if explicit:
+        by_id = {str(p.get("id") or ""): p for p in pages}
+        nav = []
+        for i, sid in enumerate(prompt_ids):
+            page = by_id.get(sid)
+            if not page:
+                continue
+            title = str(page.get("title") or sid.replace("_", " ").title())
+            nav.append(
+                {
+                    "label": title if sid != "dashboard" else "Dashboard",
+                    "path": "/" if i == 0 else f"/{sid.replace('_', '-')}",
+                    "icon": _icon_for_page(sid, title),
+                    "pageId": sid,
+                }
+            )
+        pages = [by_id[sid] for sid in prompt_ids if sid in by_id]
+
+    out["pages"] = pages
     out["navigation"] = nav
     return out
 
@@ -501,8 +900,10 @@ def _dashboard_kpi_items_for_upload(
         page_title=dash_title,
         page_id=dash_id,
     )
-    if len(prompt_items) >= 2:
+    # Prompt KPIs win exactly — never merge profile defaults on top.
+    if prompt_items:
         return prompt_items
+    # Only when the prompt named no KPIs at all.
     return _kpi_items_for_profile(profile)
 
 
@@ -618,12 +1019,14 @@ def _enforce_upload_profile_layout(
 
     from app_builder.services.kpi_registry import resolve_dashboard_kpi_data_key
 
-    dash_charts = _chart_blocks_for_profile(profile, "dashboard")[:2]
-    analytics_charts = _chart_blocks_for_profile(profile, "analytics")
+    analytics_charts = _analytics_charts_from_prompt(requirement or "", profile)
+    # Never leave Analytics empty: if prompt charts failed to map, use profile charts.
+    if not analytics_charts:
+        analytics_charts = _chart_blocks_for_profile(profile, "analytics")
     kpi_items = _dashboard_kpi_items_for_upload(
         defn, profile, requirement=requirement, prd=prd
     )
-    kpi_data_key = resolve_dashboard_kpi_data_key(defn)
+    kpi_data_key = "kpis_dashboard"
     table_block = {
         "type": "dataTable",
         "title": "Source data",
@@ -652,20 +1055,63 @@ def _enforce_upload_profile_layout(
             or page_title in ("home", "overview")
             or (is_home and not has_dashboard and "analytic" not in page_title and "report" not in page_title)
         ):
-            llm_items, llm_key = _llm_kpi_items(page)
-            items = list(llm_items or kpi_items)
-            have = {str(item.get("label") or "").strip().lower() for item in items}
-            for extra in kpi_items:
-                label = str(extra.get("label") or "").strip()
-                if label and label.lower() not in have:
-                    items.append(extra)
-                    have.add(label.lower())
-            items = items[:8]
-            charts = [
+            from app_builder.services.kpi_registry import (
+                _canonical_kpi_value_key,
+                dedupe_kpi_items_by_value_key,
+                is_formula_kpi_label,
+                prompt_kpi_cap,
+            )
+
+            # Prompt KPIs win. Never append profile/LLM extras beyond what the user asked.
+            if kpi_items:
+                items = [
+                    {
+                        "label": str(it.get("label") or ""),
+                        "valueKey": _canonical_kpi_value_key(str(it.get("label") or ""))
+                        or str(it.get("valueKey") or ""),
+                        "color": str(it.get("color") or "primary"),
+                    }
+                    for it in kpi_items
+                    if isinstance(it, dict) and str(it.get("label") or "").strip()
+                ]
+            else:
+                llm_items, _llm_key = _llm_kpi_items(page)
+                items = []
+                for it in llm_items or []:
+                    label = str(it.get("label") or "").strip()
+                    if not label or re.search(r"\btrend\b", label, re.I):
+                        continue
+                    if is_formula_kpi_label(label):
+                        # Prefer humanized column header over "Average of col_name".
+                        continue
+                    items.append(
+                        {
+                            "label": label,
+                            "valueKey": _canonical_kpi_value_key(label)
+                            or str(it.get("valueKey") or ""),
+                            "color": str(it.get("color") or "primary"),
+                        }
+                    )
+            items = dedupe_kpi_items_by_value_key(
+                items,
+                cap=prompt_kpi_cap(requirement, prd) or 8,
+            )
+            # Dashboard overview charts always follow the KPI set (generic manufacturing).
+            # Analytics keeps its own Trend charts separately.
+            kpi_charts = [
+                _bind_upload_chart(b, profile, column_defs, pid or "dashboard", i)
+                for i, b in enumerate(_dashboard_charts_from_kpis(items, profile))
+            ]
+            llm_charts = [
                 _bind_upload_chart(b, profile, column_defs, pid or "dashboard", i)
                 for i, b in enumerate(page.get("blocks") or [])
                 if isinstance(b, dict) and b.get("type") in ("lineChart", "barChart", "pieChart")
             ]
+            # Prefer KPI-linked charts; keep LLM charts only when we could not map KPIs.
+            if re.search(r"(?is)analytics[^\n]{0,80}?(?:only\s+these\s+\d+\s+)?charts?\b", requirement or ""):
+                charts = kpi_charts
+            else:
+                charts = kpi_charts or llm_charts
             tables = [
                 _bind_upload_table(b, column_defs, SOURCE_KEY)
                 for b in page.get("blocks") or []
@@ -674,22 +1120,38 @@ def _enforce_upload_profile_layout(
             new_pages.append(
                 {
                     **page,
-                    "id": pid or "dashboard",
+                    "id": "dashboard" if is_home or pid in ("", "dashboard") else (pid or "dashboard"),
+                    "title": "Dashboard" if is_home or "dashboard" in page_title or not page_title else page.get("title"),
                     "blocks": [
-                        {"type": "kpiRow", "dataKey": llm_key or kpi_data_key, "items": items},
-                        *(charts or dash_charts),
+                        *([{"type": "kpiRow", "dataKey": kpi_data_key, "items": items}] if items else []),
+                        *charts,
                         *(tables or [table_block]),
                     ],
                 }
             )
         elif pid == "analytics" or "analytic" in page_title:
-            charts = [
-                _bind_upload_chart(b, profile, column_defs, pid or "analytics", i)
-                for i, b in enumerate(page.get("blocks") or [])
-                if isinstance(b, dict) and b.get("type") in ("lineChart", "barChart", "pieChart")
-            ]
-            blocks = charts or (list(analytics_charts) if analytics_charts else list(dash_charts))
-            new_pages.append({**page, "blocks": blocks})
+            prompt_charts = _analytics_charts_from_prompt(requirement or "", profile)
+            # Prompt Analytics charts win; else profile; else any existing chart blocks.
+            if prompt_charts:
+                blocks = prompt_charts
+            elif analytics_charts:
+                blocks = list(analytics_charts)
+            else:
+                blocks = [
+                    _bind_upload_chart(b, profile, column_defs, pid or "analytics", i)
+                    for i, b in enumerate(page.get("blocks") or [])
+                    if isinstance(b, dict)
+                    and b.get("type") in ("lineChart", "barChart", "pieChart")
+                ]
+            new_pages.append(
+                {
+                    **page,
+                    "id": "analytics",
+                    "title": "Analytics",
+                    "subtitle": "Trends from uploaded rows",
+                    "blocks": blocks,
+                }
+            )
         elif pid == "data":
             tables = [
                 _bind_upload_table(b, column_defs, SOURCE_KEY)
@@ -697,47 +1159,33 @@ def _enforce_upload_profile_layout(
                 if isinstance(b, dict) and b.get("type") == "dataTable"
             ]
             new_pages.append({**page, "blocks": tables or [table_block]})
+        elif pid in ("predict", "observability") or "predict" in page_title or "observ" in page_title:
+            # Capability pages — never dump the vendor CSV table here.
+            new_pages.append(
+                {
+                    **page,
+                    "blocks": [{"type": "text", "content": "", "hidden": True}],
+                }
+            )
         elif pid in ("reports",) or "report" in page_title:
             charts = [
                 _bind_upload_chart(b, profile, column_defs, pid or "reports", i)
                 for i, b in enumerate(page.get("blocks") or [])
                 if isinstance(b, dict) and b.get("type") in ("lineChart", "barChart", "pieChart")
             ]
-            if charts:
-                new_pages.append({**page, "blocks": charts})
-            else:
-                src = list(analytics_charts[:2]) if analytics_charts else list(dash_charts[:1])
-                blocks = []
-                for block in src:
-                    nb = dict(block)
-                    dk = str(nb.get("dataKey") or "chart")
-                    nb["dataKey"] = (
-                        dk.replace("chart_analytics_", "chart_reports_")
-                        .replace("chart_dashboard_", "chart_reports_")
-                    )
-                    if nb["dataKey"] == dk:
-                        nb["dataKey"] = f"chart_reports_{dk}"
-                    blocks.append(nb)
-                if blocks:
-                    new_pages.append({**page, "blocks": blocks})
-                else:
-                    new_pages.append({**page, "blocks": [table_block]})
+            new_pages.append({**page, "blocks": charts or list(analytics_charts[:2])})
         else:
             kept = []
             for b in page.get("blocks") or []:
                 if not isinstance(b, dict):
                     continue
-                if b.get("type") == "kpiRow":
+                if b.get("type") in ("kpiRow", "dataTable", "filterBar"):
                     continue
                 if b.get("type") in ("lineChart", "barChart", "pieChart"):
                     kept.append(_bind_upload_chart(b, profile, column_defs, pid or "page", len(kept)))
-                elif b.get("type") == "dataTable":
-                    kept.append(_bind_upload_table(b, column_defs, f"table_{pid or 'page'}"))
                 else:
                     kept.append(b)
-            if not kept:
-                kept = [{**table_block, "dataKey": f"table_{pid or 'page'}"}]
-            new_pages.append({**page, "blocks": kept})
+            new_pages.append({**page, "blocks": kept or [{"type": "text", "content": "", "hidden": True}]})
 
     out = dict(defn)
     out["pages"] = new_pages

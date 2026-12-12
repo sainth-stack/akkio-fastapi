@@ -75,17 +75,113 @@ def extract_formal_kpi_labels(
         for line in _bullets(m.group(1)):
             add(line)
 
+    # "Dashboard — only these 3 KPIs …\n1. Average OTD …\n2. …"
+    # Stop before Analytics/Predict so chart "Trend by …" lines are not KPIs.
+    m2 = re.search(
+        r"(?is)dashboard[^\n]{0,120}?(?:only\s+these\s+\d+\s+)?kpis?\b[^\n]*\n"
+        r"((?:\s*\d+[\.\)]\s*.+\n?)+?)"
+        r"(?=\n\s*(?:analytics|predict|observability|also include)\b|\Z)",
+        req,
+    )
+    if m2:
+        for line in re.findall(r"(?m)^\s*\d+[\.\)]\s*(.+)$", m2.group(1)):
+            # Keep the human label before an em-dash / "— avg of …" hint.
+            clean = re.split(r"\s+[—\-–]\s+", line.strip(), maxsplit=1)[0].strip()
+            if re.search(r"\btrend\b", clean, re.I):
+                continue
+            add(clean)
+
     return labels[:8]
+
+
+def _canonical_kpi_value_key(label: str) -> str:
+    """Map prompt KPI labels onto stable compute keys (not raw column slugs)."""
+    lab = (label or "").lower()
+    if re.search(r"on[- ]?time|otd|delivery", lab):
+        return "avg_on_time_delivery_pct"
+    if re.search(r"defect", lab):
+        return "avg_defect_rate_pct"
+    if re.search(r"spend|procurement", lab) and re.search(r"total|sum|annual", lab):
+        return "total_primary_spend"
+    if re.search(r"high.?risk", lab):
+        return "high_risk_count"
+    if re.search(r"\brating\b", lab):
+        return "avg_vendor_rating"
+    if re.search(r"\brecords?\b|\bvendors?\b|\bcount\b", lab) and (
+        re.search(r"total|count|number", lab) or lab.strip() in ("records", "vendors", "count")
+    ):
+        return "total_records"
+    return _slug_value_key(label)
+
+
+_FORMULA_KPI_LABEL = re.compile(
+    r"^(average|avg|sum|total|count|min|max)\s+of\s+[a-z0-9_]+$",
+    re.I,
+)
+
+
+def is_formula_kpi_label(label: str) -> bool:
+    """True for LLM junk like 'Average of on_time_delivery_pct'."""
+    return bool(_FORMULA_KPI_LABEL.match((label or "").strip()))
+
+
+def prompt_kpi_cap(requirement: str = "", prd: str = "") -> Optional[int]:
+    """Parse 'only these N KPIs' from the user prompt."""
+    blob = f"{requirement or ''}\n{prd or ''}"
+    m = re.search(r"(?is)only\s+these\s+(\d+)\s+kpis?\b", blob)
+    if m:
+        return max(1, min(8, int(m.group(1))))
+    return None
+
+
+def dedupe_kpi_items_by_value_key(
+    items: List[Dict[str, Any]],
+    *,
+    cap: Optional[int] = None,
+) -> List[Dict[str, str]]:
+    """One card per valueKey — prefer human labels over 'Average of column' junk."""
+    best: Dict[str, Dict[str, str]] = {}
+    order: List[str] = []
+    for i, raw in enumerate(items or []):
+        if not isinstance(raw, dict):
+            continue
+        label = str(raw.get("label") or "").strip()
+        if not label:
+            continue
+        vk = (
+            _canonical_kpi_value_key(label)
+            or str(raw.get("valueKey") or "").strip()
+            or _slug_value_key(label)
+            or f"metric_{i}"
+        )
+        color = str(raw.get("color") or _COLORS[len(order) % len(_COLORS)])
+        candidate = {"label": label, "valueKey": vk, "color": color if color in _COLORS else _COLORS[len(order) % len(_COLORS)]}
+        prev = best.get(vk)
+        if prev is None:
+            best[vk] = candidate
+            order.append(vk)
+            continue
+        # Prefer non-formula / richer prompt labels when keys collide.
+        prev_formula = is_formula_kpi_label(str(prev.get("label") or ""))
+        cur_formula = is_formula_kpi_label(label)
+        if prev_formula and not cur_formula:
+            best[vk] = candidate
+        elif prev_formula == cur_formula and len(label) > len(str(prev.get("label") or "")):
+            best[vk] = candidate
+    out = [best[k] for k in order]
+    if cap is not None:
+        out = out[:cap]
+    return out
 
 
 def kpi_items_from_formal_labels(labels: List[str]) -> List[Dict[str, str]]:
     items: List[Dict[str, str]] = []
     for i, label in enumerate(labels):
-        vk = _slug_value_key(label) or f"metric_{i}"
+        vk = _canonical_kpi_value_key(label) or _slug_value_key(label) or f"metric_{i}"
         items.append(
             {"label": label, "valueKey": vk, "color": _COLORS[i % len(_COLORS)]},
         )
-    return items
+    return dedupe_kpi_items_by_value_key(items)
 
 
 def dashboard_kpi_items_from_prompt(
@@ -104,7 +200,11 @@ def dashboard_kpi_items_from_prompt(
     )
     if len(labels) < 1:
         return []
-    return kpi_items_from_formal_labels(labels)
+    items = kpi_items_from_formal_labels(labels)
+    cap = prompt_kpi_cap(requirement, prd)
+    if cap is not None:
+        items = items[:cap]
+    return items
 
 
 def is_canonical_support_kpi_row(items: List[Dict[str, Any]]) -> bool:
