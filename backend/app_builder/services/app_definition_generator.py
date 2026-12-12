@@ -120,13 +120,20 @@ def _screens_from_numbered_prompt_list(text: str) -> List[Dict[str, str]]:
     if not text:
         return []
     # Prefer the dedicated Screens block so KPI/chart numbered lists are ignored.
+    # Use [^\n]+ (not .+): DOTALL would let one "item" swallow Dashboard KPIs / Analytics charts.
     block_match = re.search(
         r"(?is)(?:^|\n)\s*screens?\s*(?:\([^)\n]*\))?\s*:?\s*\n"
-        r"((?:\s*\d+[\.\)]\s*.+\n?)+?)"
-        r"(?=\n\s*(?:dashboard|analytics|predict|observability|pages?|kpis?)\b|\Z)",
+        r"((?:\s*\d+[\.\)]\s*[^\n]+\n?)+)"
+        r"(?=\n\s*(?:[A-Za-z].*[—\-–:]|(?:dashboard|analytics|predict|observability|pages?|kpis?)\b)|\Z)",
         text,
     )
-    scope = block_match.group(1) if block_match else text
+    scope = block_match.group(1) if block_match else ""
+    if not scope:
+        # No Screens: heading — only accept known app page names from numbered lines.
+        scope = text
+        strict_known = True
+    else:
+        strict_known = False
     out: List[Dict[str, str]] = []
     for m in re.finditer(
         r"(?m)^\s*\d+[\.\)]\s*\**\s*([A-Za-z][A-Za-z0-9\s/&-]{1,40}?)\s*\**\s*:?\s*$",
@@ -135,9 +142,36 @@ def _screens_from_numbered_prompt_list(text: str) -> List[Dict[str, str]]:
         title = m.group(1).strip().rstrip(":")
         if _is_junk_screen_title(title):
             continue
+        if strict_known and _slug(title) not in _EXPLICIT_APP_PAGES and title.lower() not in _EXPLICIT_APP_PAGES:
+            continue
         if _is_nav_screen_title(title):
+            # KPI / chart metric lines are never screens (even if Screens: block mis-captured).
+            if _looks_like_kpi_or_chart_title(title):
+                continue
             out.append({"id": _slug(title), "title": title, "purpose": title})
     return out
+
+
+def _looks_like_kpi_or_chart_title(title: str) -> bool:
+    """Reject metric widget names that leak from Dashboard/Analytics numbered lists."""
+    t = (title or "").strip()
+    low = t.lower()
+    if not t:
+        return True
+    if _slug(t) in _EXPLICIT_APP_PAGES or low in _EXPLICIT_APP_PAGES:
+        return False
+    if re.search(
+        r"\b(total|average|avg|count|sum|value|items?|rate|spend|stock|reorder|"
+        r"inventory|lead time|defect|delivery|otd|trend|vs\.?|by )\b",
+        low,
+    ):
+        return True
+    if len(t.split()) >= 3 and not re.search(
+        r"\b(dashboard|analytics|predict|observability|reports?|data|home|overview)\b",
+        low,
+    ):
+        return True
+    return False
 
 
 _PRD_DOC_HEADING = re.compile(
@@ -190,6 +224,8 @@ def _is_plausible_app_page_name(name: str) -> bool:
     # Explicit short page names from the user prompt (incl. Predict / Observability).
     if n.lower() in _EXPLICIT_APP_PAGES or _slug(n) in _EXPLICIT_APP_PAGES:
         return True
+    if _looks_like_kpi_or_chart_title(n):
+        return False
     if re.search(r"\brag(\s+chat)?\b", n, re.I):
         return True
     if _CAPABILITY_NOT_PAGE.search(n):

@@ -243,6 +243,9 @@ def _chart_blocks_for_profile(profile: Dict[str, Any], page_id: str) -> List[Dic
         dim = label
     else:
         dim = category or label
+    if page_id == "analytics":
+        return _default_analytics_line_charts(profile)
+
     if dim:
         bar_key = f"chart_{page_id}_by_{dim}"
         blocks.append(
@@ -549,66 +552,141 @@ def _ensure_trend_in_title(title: str) -> str:
     return f"{raw} Trend"
 
 
-def _analytics_series_and_axis(title: str, profile: Dict[str, Any]) -> tuple[str, List[str], str]:
-    """Map an Analytics chart title onto x-axis + one or more uploaded series fields."""
+def _analytics_trend_x_key(profile: Dict[str, Any], title: str = "") -> str:
+    """Prefer a time axis for trend analysis; else the dimension named in the title."""
     low = (title or "").lower()
+    date_f = str(profile.get("dateField") or "") or _pick_profile_field(
+        profile, "date", "period", "month", "week", "timestamp"
+    )
+    if date_f:
+        return "period"
     category = str(profile.get("primaryCategory") or "") or _pick_profile_field(
         profile, "category", "status", "risk_level", "warehouse"
     )
     label = str(profile.get("primaryLabel") or "") or _pick_profile_field(
         profile, "material", "vendor_name", "name", "sku", "item"
     )
+    if "warehouse" in low:
+        return _pick_profile_field(profile, "warehouse") or category or label or "period"
+    if "material" in low:
+        return _pick_profile_field(profile, "material", "sku", "name") or label or category or "period"
+    if "risk" in low:
+        return _pick_profile_field(profile, "risk_level") or category or "period"
+    if "categor" in low:
+        return category or label or "period"
+    return category or label or "period"
+
+
+def _analytics_series_keys(title: str, profile: Dict[str, Any]) -> List[str]:
+    """Map an Analytics chart title onto one or more uploaded series fields."""
+    low = (title or "").lower()
     measure = str(profile.get("primaryMeasure") or "") or _pick_profile_field(
         profile, "stock_qty", "annual_spend_inr_lakh", "spend", "amount"
     )
 
     if "defect" in low:
-        return "barChart", [_pick_profile_field(profile, "defect_rate_pct", "defect_pct") or "defect_rate_pct"], (
-            "category" if "categor" in low else category or label
-        )
+        return [_pick_profile_field(profile, "defect_rate_pct", "defect_pct") or "defect_rate_pct"]
     if "on-time" in low or "otd" in low or "delivery" in low:
-        return "barChart", [
+        return [
             _pick_profile_field(profile, "on_time_delivery_pct", "otd_pct") or "on_time_delivery_pct"
-        ], ("category" if "categor" in low else category or label)
+        ]
     if "spend" in low or "procurement" in low:
-        return "barChart", [measure or "annual_spend_inr_lakh"], (
-            "risk_level" if "risk" in low else category or label
-        )
+        return [measure or "annual_spend_inr_lakh"]
     if "lead time" in low or "lead_time" in low:
-        return "barChart", [_pick_profile_field(profile, "lead_time_days", "lead_time") or "lead_time_days"], (
-            "warehouse" if "warehouse" in low else category or label
-        )
+        return [_pick_profile_field(profile, "lead_time_days", "lead_time") or "lead_time_days"]
     if "inventory value" in low or ("value" in low and "categor" in low):
-        # Value often = qty × cost; prefer stock_qty for category bars when no value col.
-        series = _pick_profile_field(profile, "inventory_value", "stock_value", "stock_qty", measure) or measure
-        return "barChart", [series], (category or label)
+        series = (
+            _pick_profile_field(profile, "inventory_value", "stock_value", "stock_qty", measure)
+            or measure
+        )
+        return [series] if series else []
     if "reorder" in low or ("stock" in low and "vs" in low):
         stock = _pick_profile_field(profile, "stock_qty", "quantity_on_hand", "quantity") or "stock_qty"
         reorder = _pick_profile_field(profile, "reorder_level", "reorder_point") or "reorder_level"
-        x_key = "material" if "material" in low else (label or category)
-        x_key = _pick_profile_field(profile, x_key, "material", "sku", "name") or x_key
-        return "barChart", [stock, reorder], x_key
+        return [stock, reorder]
     if "stock" in low or "quantity" in low or "qty" in low:
         series = _pick_profile_field(profile, "stock_qty", "quantity_on_hand", "quantity") or measure
-        x_key = label if "material" in low or "item" in low or "sku" in low else (category or label)
-        return "barChart", [series], x_key
+        return [series] if series else []
+    return [measure or "value"] if (measure or "value") else []
 
-    # Generic: measure by category/label; time words → line.
-    x_key = category or label
-    if "warehouse" in low:
-        x_key = _pick_profile_field(profile, "warehouse") or x_key
-    if "material" in low:
-        x_key = _pick_profile_field(profile, "material", "sku", "name") or x_key
-    if any(w in low for w in ("period", "over time", "trend", "month", "week", "daily")):
-        return "lineChart", [measure or "value"], "period"
-    return "barChart", [measure or "value"], x_key
+
+def _default_analytics_line_charts(profile: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Three trend line charts from the upload profile when the prompt lists fewer."""
+    measure = str(profile.get("primaryMeasure") or "") or _pick_profile_field(
+        profile, "stock_qty", "annual_spend_inr_lakh", "spend", "amount"
+    )
+    category = str(profile.get("primaryCategory") or "") or _pick_profile_field(
+        profile, "category", "status", "risk_level"
+    )
+    label = str(profile.get("primaryLabel") or "") or _pick_profile_field(
+        profile, "material", "vendor_name", "name", "sku"
+    )
+    x_key = _analytics_trend_x_key(profile)
+    candidates: List[tuple[str, List[str]]] = []
+    stock = _pick_profile_field(profile, "stock_qty", "quantity_on_hand")
+    reorder = _pick_profile_field(profile, "reorder_level", "reorder_point")
+    if stock and reorder:
+        candidates.append(
+            (
+                _ensure_trend_in_title(
+                    f"Stock Quantity vs Reorder Level by {label or category or 'item'}"
+                ),
+                [stock, reorder],
+            )
+        )
+    if measure:
+        candidates.append(
+            (
+                _ensure_trend_in_title(
+                    f"{measure.replace('_', ' ').title()} by {category or label or 'category'}"
+                ),
+                [measure],
+            )
+        )
+    lead = _pick_profile_field(profile, "lead_time_days", "lead_time")
+    if lead:
+        candidates.append(
+            (
+                _ensure_trend_in_title(
+                    f"Average Lead Time by {_pick_profile_field(profile, 'warehouse') or category or 'group'}"
+                ),
+                [lead],
+            )
+        )
+    otd = _pick_profile_field(profile, "on_time_delivery_pct")
+    if otd:
+        candidates.append((_ensure_trend_in_title(f"On-Time Delivery by {category or label}"), [otd]))
+    defect = _pick_profile_field(profile, "defect_rate_pct")
+    if defect:
+        candidates.append((_ensure_trend_in_title(f"Defect Rate by {category or label}"), [defect]))
+    if not candidates and measure:
+        candidates.append((_ensure_trend_in_title(f"{measure.replace('_', ' ').title()} over time"), [measure]))
+
+    blocks: List[Dict[str, Any]] = []
+    for title, series_keys in candidates[:3]:
+        series_keys = [k for k in series_keys if k]
+        if not series_keys:
+            continue
+        slug = re.sub(r"[^a-z0-9]+", "_", title.lower()).strip("_")[:48] or f"trend_{len(blocks)}"
+        blocks.append(
+            {
+                "type": "lineChart",
+                "title": title,
+                "dataKey": f"chart_analytics_{slug}",
+                "xAxisKey": x_key,
+                "series": [
+                    {"dataKey": key, "name": key.replace("_", " ").title()} for key in series_keys
+                ],
+            }
+        )
+    return blocks
 
 
 def _analytics_charts_from_prompt(
     requirement: str,
     profile: Dict[str, Any],
 ) -> List[Dict[str, Any]]:
-    """Build Analytics charts from the prompt Analytics section (Trend or named charts)."""
+    """Build exactly three Analytics line charts with Trend in each title."""
     req = requirement or ""
     # Prefer an Analytics *section* heading, not the "2. Analytics" screen list row.
     m = re.search(
@@ -643,23 +721,18 @@ def _analytics_charts_from_prompt(
             continue
         if re.search(r"\bonly these\b|\bno other\b|\bno kpi\b", low):
             continue
-        chart_type, series_keys, x_key = _analytics_series_and_axis(title, profile)
-        series_keys = [k for k in series_keys if k]
+        series_keys = [k for k in _analytics_series_keys(title, profile) if k]
         if not series_keys:
             continue
         title = _ensure_trend_in_title(title)
         slug = re.sub(r"[^a-z0-9]+", "_", title.lower()).strip("_")[:48] or f"chart_{i}"
-        time_axis = x_key in {"period", "date", "month", "week", "day", "timestamp"}
-        if time_axis:
-            chart_type = "lineChart"
-        elif chart_type == "lineChart" and not time_axis:
-            chart_type = "barChart"
+        x_key = _analytics_trend_x_key(profile, title)
         blocks.append(
             {
-                "type": chart_type,
+                "type": "lineChart",
                 "title": title,
                 "dataKey": f"chart_analytics_{slug}",
-                "xAxisKey": x_key or "category",
+                "xAxisKey": x_key or "period",
                 "series": [
                     {
                         "dataKey": key,
@@ -669,10 +742,20 @@ def _analytics_charts_from_prompt(
                 ],
             }
         )
-    # Guarantee ≥1 bar when charts are categorical comparisons.
-    if blocks and all(b.get("type") == "lineChart" for b in blocks):
-        blocks[-1]["type"] = "barChart"
-    return blocks[:6]
+        if len(blocks) >= 3:
+            break
+
+    if len(blocks) < 3:
+        seen = {str(b.get("dataKey") or "") for b in blocks}
+        for extra in _default_analytics_line_charts(profile):
+            if len(blocks) >= 3:
+                break
+            dk = str(extra.get("dataKey") or "")
+            if dk in seen:
+                continue
+            seen.add(dk)
+            blocks.append(extra)
+    return blocks[:3]
 
 
 def _ensure_nav_and_secondary_pages(

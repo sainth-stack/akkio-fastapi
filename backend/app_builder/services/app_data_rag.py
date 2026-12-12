@@ -538,8 +538,27 @@ async def build_policy_rag_export(defn: Dict[str, Any], *, llm: Any = None) -> s
     from app_builder.services.prompt_rag_upload import has_uploaded_rag, uploaded_rag_chunks
 
     if has_uploaded_rag(defn):
-        body = "\n\n---\n\n".join(text for _, text in uploaded_rag_chunks(defn))
-        return format_policy_export(defn, body)
+        # Uploaded knowledge is the source of truth — export it directly (no LLM rewrite).
+        chunks = [text for _, text in uploaded_rag_chunks(defn)]
+        body = "\n\n---\n\n".join(chunks)
+        meta = defn.get("meta") if isinstance(defn.get("meta"), dict) else {}
+        docs = meta.get("ragDocuments") if isinstance(meta.get("ragDocuments"), list) else []
+        names = [
+            str(d.get("filename") or "document")
+            for d in docs
+            if isinstance(d, dict) and (d.get("text") or d.get("chunks"))
+        ]
+        header = [
+            "RAG knowledge export",
+            f"App: {str(meta.get('appName') or 'Application')}",
+            f"Documents: {', '.join(names) if names else 'uploaded knowledge'}",
+            "",
+            body.strip(),
+        ]
+        text = "\n".join(header).strip()
+        if len(text) > _MAX_CONTEXT_CHARS:
+            text = text[:_MAX_CONTEXT_CHARS] + "\n…(truncated)"
+        return text
     policies = await generate_policies_from_prompt(_prompt_text(defn), llm=llm)
     return format_policy_export(defn, policies)
 

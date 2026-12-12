@@ -1199,10 +1199,18 @@ def recompute_derived_data(defn: Dict[str, Any]) -> Dict[str, Any]:
                     smap = {key: _COUNT_METRIC for key in series_keys}
                 x_field = _chart_x_field(block, sample)
                 title_l = str(block.get("title") or "").lower()
-                if "risk" in title_l and "risk_level" in sample:
-                    x_field = "risk_level"
-                elif "category" in title_l and "category" in sample:
-                    x_field = "category"
+                # Analytics trend lineCharts keep a time axis when the block asked for period/date.
+                wants_time_axis = (
+                    btype == "lineChart"
+                    and str(block.get("xAxisKey") or "") in ("period", "date", "month", "week")
+                ) or ("trend" in title_l and btype == "lineChart")
+                if not wants_time_axis:
+                    if "risk" in title_l and "risk_level" in sample:
+                        x_field = "risk_level"
+                    elif "category" in title_l and "category" in sample:
+                        x_field = "category"
+                if wants_time_axis:
+                    x_field = "period"
                 if x_field in sample and x_field not in ("period", "date"):
                     bag[dk] = _aggregate_by_dimension(rows, x_field, series_keys, smap)
                     if re.search(r"inventory value|stock value", title_l) and (

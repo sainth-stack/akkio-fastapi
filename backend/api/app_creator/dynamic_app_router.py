@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Request, Depends, UploadFile, File, Form
-from fastapi.responses import JSONResponse, FileResponse
+from fastapi.responses import JSONResponse, FileResponse, Response
 from starlette.background import BackgroundTask
 from pydantic import BaseModel
 
@@ -331,7 +331,7 @@ async def rag_export(
     body: AppChatRequest,
     request: Request,
 ):
-    """Return full RAG context for PDF download in the chat UI."""
+    """Return RAG context as a PDF download (default) or JSON when ?format=json."""
     await _optional_project_access(project_id, request, body)
     from app_builder.services.app_data_rag import load_project_app_definition
 
@@ -361,12 +361,26 @@ async def rag_export(
                 status_code=503,
                 detail=f"Could not generate policies from the prompt: {exc}",
             ) from exc
-    return JSONResponse(
-        content={
-            "appName": meta.get("appName") or "Application",
-            "context": context,
-            "exportedAt": __import__("datetime").datetime.utcnow().isoformat() + "Z",
-        }
+
+    app_name = str(meta.get("appName") or "Application")
+    want_json = (request.query_params.get("format") or "").lower() == "json"
+    if want_json:
+        return JSONResponse(
+            content={
+                "appName": app_name,
+                "context": context,
+                "exportedAt": __import__("datetime").datetime.utcnow().isoformat() + "Z",
+            }
+        )
+
+    from app_builder.services.text_pdf import build_text_pdf, safe_pdf_filename
+
+    pdf_bytes = build_text_pdf(f"RAG data export — {app_name}", context or "")
+    filename = safe_pdf_filename(app_name)
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 
 

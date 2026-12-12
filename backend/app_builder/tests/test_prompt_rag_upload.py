@@ -69,7 +69,8 @@ class TestPromptRagUpload(unittest.TestCase):
 
         text = asyncio.run(build_policy_rag_export(defn, llm=_Llm()))
         self.assertIn("Safety stock", text)
-        self.assertIn("Policies", text)
+        self.assertIn("RAG knowledge export", text)
+        self.assertIn("manual.pdf", text)
 
 
 if __name__ == "__main__":

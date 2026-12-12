@@ -217,10 +217,10 @@ class TestUploadDrivenVendor(unittest.TestCase):
             for b in analytics.get("blocks") or []
             if isinstance(b, dict) and b.get("type") in ("barChart", "lineChart", "pieChart")
         ]
-        self.assertIn("barChart", a_types)
+        self.assertEqual(a_types, ["lineChart", "lineChart", "lineChart"])
 
     def test_inventory_analytics_charts_without_trend_word(self):
-        """Inventory prompts name charts without 'Trend' — Analytics must still get widgets."""
+        """Inventory prompts name charts without 'Trend' — Analytics must still get 3 line charts."""
         from app_builder.services.prompt_source_upload import apply_uploaded_source
 
         columns = [
@@ -298,12 +298,12 @@ class TestUploadDrivenVendor(unittest.TestCase):
             if isinstance(b, dict) and b.get("type") in ("barChart", "lineChart", "pieChart")
         ]
         self.assertEqual(len(charts), 3, msg=f"expected 3 analytics charts, got {charts}")
+        self.assertEqual([b.get("type") for b in charts], ["lineChart", "lineChart", "lineChart"])
         titles = [str(b.get("title") or "").lower() for b in charts]
         self.assertTrue(all("trend" in t for t in titles), msg=f"every Analytics title needs Trend: {titles}")
         self.assertTrue(any("stock" in t and "reorder" in t for t in titles))
         self.assertTrue(any("value" in t and "categor" in t for t in titles))
         self.assertTrue(any("lead time" in t for t in titles))
-        self.assertIn("barChart", [b.get("type") for b in charts])
         stock_chart = next(b for b in charts if "reorder" in str(b.get("title") or "").lower())
         series_keys = {
             str(s.get("dataKey") or "")

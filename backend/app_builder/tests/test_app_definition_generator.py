@@ -179,6 +179,32 @@ class TestAppDefinitionGenerator(unittest.TestCase):
         self.assertTrue(len(bag.get("kpis_dashboard", {})) >= 1)
         self.assertGreaterEqual(len(bag), 3)
 
+    def test_kpi_numbered_list_not_sidebar_screens(self):
+        """Dashboard KPI lines must not become navigation pages."""
+        from app_builder.services.app_definition_generator import extract_screens_from_plan
+
+        req = (
+            "Build an inventory app.\n\n"
+            "Screens (exact names and order):\n"
+            "1. Dashboard\n"
+            "2. Analytics\n"
+            "3. Predict\n"
+            "4. Observability\n\n"
+            "Dashboard — only these 3 KPIs:\n"
+            "1. Total Inventory Items\n"
+            "2. Items Below Reorder Level\n"
+            "3. Total Inventory Value (₹)\n\n"
+            "Analytics — only these 3 charts:\n"
+            "1. Stock Quantity vs Reorder Level by Material.\n"
+            "2. Inventory Value by Category.\n"
+            "3. Average Lead Time by Warehouse.\n"
+        )
+        screens = extract_screens_from_plan(requirement=req)
+        ids = [s["id"] for s in screens]
+        self.assertEqual(ids, ["dashboard", "analytics", "predict", "observability"])
+        self.assertNotIn("total_inventory_items", ids)
+        self.assertNotIn("items_below_reorder_level", ids)
+
 
 if __name__ == "__main__":
     unittest.main()
