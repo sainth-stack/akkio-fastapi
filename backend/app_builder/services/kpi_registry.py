@@ -20,10 +20,10 @@ SUPPORT_CANONICAL_KEYS = frozenset(
 )
 
 _TICKET_LABEL_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
-    ("total_tickets", re.compile(r"\btotal\b|number of|count of|all ticket", re.I)),
-    ("tickets_open", re.compile(r"\bopen\b|in[- ]progress|pending|active ticket", re.I)),
-    ("tickets_closed", re.compile(r"\bclosed\b|\bresolved\b|completed ticket", re.I)),
-    ("critical_open_tickets", re.compile(r"\bcritical\b|\burgent\b|\bp1\b", re.I)),
+    ("total_tickets", re.compile(r"total\s+tickets?|number of tickets?|all tickets?|ticket count", re.I)),
+    ("tickets_open", re.compile(r"\bopen\b.*\bticket|\bticket.*\bopen|in[- ]progress|pending tickets?", re.I)),
+    ("tickets_closed", re.compile(r"\bclosed\b.*\bticket|\bresolved\b.*\bticket|completed tickets?", re.I)),
+    ("critical_open_tickets", re.compile(r"critical\s+(open\s+)?tickets?|\burgent\b.*\bticket|\bp1\b", re.I)),
     ("resolution_rate_pct", re.compile(r"resolution rate|resolved rate|closure rate", re.I)),
 )
 
@@ -42,12 +42,13 @@ def extract_formal_kpi_labels(
     """KPI names from **KPIs:** subsection and explicit 'Dashboard KPIs:' in requirement."""
     from app_builder.services.page_layout_intent import _subsection_text, _bullets
 
+    # Do not append the full requirement into the KPI subsection — prose lines look like KPIs.
     section = page_prompt_context(
         prd,
         requirement,
         page_title,
         page_id,
-        include_requirement_tail=True,
+        include_requirement_tail=False,
     )
     labels: List[str] = []
     seen: set[str] = set()
@@ -57,6 +58,9 @@ def extract_formal_kpi_labels(
         label = re.sub(r"^[-*•\s]+", "", label)
         if ":" in label and not label.lower().startswith("http"):
             label = label.split(":")[-1].strip()
+        # Reject prompt sentences accidentally pulled into the KPI list.
+        if len(label.split()) > 8 or re.search(r"\b(with|including|screens?|application)\b", label, re.I):
+            return
         key = label.lower()
         if 2 < len(label) < 80 and key not in seen:
             seen.add(key)
@@ -64,6 +68,11 @@ def extract_formal_kpi_labels(
 
     kpi_block = _subsection_text(section, "kpis") or _subsection_text(section, "kpi")
     for line in _bullets(kpi_block):
+        # Charts under a mis-parsed block are not KPIs.
+        if re.match(r"^(line|bar|donut|pie)\s+chart\b", line, re.I):
+            continue
+        if re.search(r"\btrend\b", line, re.I) and "kpi" not in line.lower():
+            continue
         add(line)
 
     req = requirement or ""
@@ -126,11 +135,20 @@ def is_formula_kpi_label(label: str) -> bool:
 
 
 def prompt_kpi_cap(requirement: str = "", prd: str = "") -> Optional[int]:
-    """Parse 'only these N KPIs' from the user prompt."""
+    """Parse 'only these N KPIs' from the user prompt, or count of declared Dashboard KPIs."""
     blob = f"{requirement or ''}\n{prd or ''}"
     m = re.search(r"(?is)only\s+these\s+(\d+)\s+kpis?\b", blob)
     if m:
         return max(1, min(8, int(m.group(1))))
+    # When the Dashboard **KPIs:** list is explicit, cap to that count (no extras).
+    declared = extract_formal_kpi_labels(
+        prd=prd,
+        requirement=requirement,
+        page_title="Dashboard",
+        page_id="dashboard",
+    )
+    if 1 <= len(declared) <= 8:
+        return len(declared)
     return None
 
 

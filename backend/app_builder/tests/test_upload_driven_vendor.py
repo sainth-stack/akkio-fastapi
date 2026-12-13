@@ -312,6 +312,112 @@ class TestUploadDrivenVendor(unittest.TestCase):
         }
         self.assertTrue({"stock_qty", "reorder_level"} <= series_keys)
 
+    def test_prd_plain_kpi_lines_not_ticket_template(self):
+        """PRD Dashboard KPIs without bullets must win; ticket widgets must not appear."""
+        from app_builder.services.prompt_source_upload import apply_uploaded_source
+
+        columns = [
+            "Date",
+            "Item ID",
+            "Material",
+            "Category",
+            "Stock Qty",
+            "Reorder Level",
+            "Unit Cost (INR)",
+            "Warehouse",
+        ]
+        rows = [
+            {
+                "Date": "2024-01-01",
+                "Item ID": "SKU-1",
+                "Material": "Steel",
+                "Category": "Raw",
+                "Stock Qty": "100",
+                "Reorder Level": "50",
+                "Unit Cost (INR)": "10",
+                "Warehouse": "WH-A",
+            }
+        ]
+        upload = {"filename": "inventory.csv", "columns": columns, "rows": rows}
+        defn = {
+            "meta": {"appName": "Workspace", "domain": "manufacturing"},
+            "navigation": [
+                {"label": "Dashboard", "path": "/", "pageId": "dashboard"},
+                {"label": "Analytics", "path": "/analytics", "pageId": "analytics"},
+            ],
+            "pages": [
+                {
+                    "id": "dashboard",
+                    "title": "Dashboard",
+                    "blocks": [
+                        {
+                            "type": "kpiRow",
+                            "dataKey": "kpis_dashboard",
+                            "items": [
+                                {"label": "Open / In Progress", "valueKey": "tickets_open"},
+                                {"label": "Resolved / Closed", "valueKey": "tickets_closed"},
+                            ],
+                        },
+                        {
+                            "type": "pieChart",
+                            "title": "Tickets by status",
+                            "dataKey": "chart_dashboard_by_status",
+                        },
+                    ],
+                },
+                {
+                    "id": "analytics",
+                    "title": "Analytics",
+                    "blocks": [
+                        {
+                            "type": "barChart",
+                            "title": "Tickets by category",
+                            "dataKey": "chart_analytics_by_category",
+                            "xAxisKey": "category",
+                            "series": [{"dataKey": "ticket_count", "name": "Tickets"}],
+                        }
+                    ],
+                },
+            ],
+            "data": {},
+        }
+        prd = (
+            "### Dashboard\n"
+            "**KPIs:**\n\n"
+            "Total Inventory Value\n"
+            "Inventory Aging\n"
+            "Stockout Incidents\n\n"
+            "### Analytics\n"
+            "**Charts:**\n\n"
+            "Line chart: Total Inventory Value Trend\n"
+            "Line chart: Inventory Aging Trend\n"
+            "Line chart: Stockout Incidents Trend\n"
+        )
+        req = "Manufacturing Inventory Management app with Dashboard and Analytics"
+        out = apply_uploaded_source(defn, upload, requirement=req, prd=prd)
+        dash = next(p for p in out["pages"] if p.get("id") == "dashboard")
+        kpi = next(b for b in dash["blocks"] if b.get("type") == "kpiRow")
+        labels = [str(i.get("label") or "") for i in kpi.get("items") or []]
+        self.assertEqual(
+            labels,
+            ["Total Inventory Value", "Inventory Aging", "Stockout Incidents"],
+        )
+        self.assertFalse(
+            any("ticket" in str(b.get("title") or "").lower() for b in dash.get("blocks") or [])
+        )
+        analytics = next(p for p in out["pages"] if p.get("id") == "analytics")
+        charts = [
+            b
+            for b in analytics.get("blocks") or []
+            if isinstance(b, dict) and b.get("type") in ("lineChart", "barChart", "pieChart")
+        ]
+        self.assertEqual(len(charts), 3)
+        self.assertEqual([b.get("type") for b in charts], ["lineChart", "lineChart", "lineChart"])
+        titles = [str(b.get("title") or "") for b in charts]
+        self.assertTrue(all("Trend" in t for t in titles))
+        self.assertTrue(any("Inventory Value" in t for t in titles))
+        self.assertFalse(any("ticket" in t.lower() for t in titles))
+
 
 if __name__ == "__main__":
     unittest.main()

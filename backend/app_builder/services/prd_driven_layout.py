@@ -11,12 +11,10 @@ _JUNK_LINE = re.compile(
 
 
 def _bullets(text: str) -> List[str]:
-    lines: List[str] = []
-    for line in text.splitlines():
-        m = re.match(r"^[\s]*[-*•]\s+(.+)$", line.strip())
-        if m:
-            lines.append(m.group(1).strip())
-    return lines
+    """Collect PRD/prompt list entries: -, *, •, numbered, or plain metric/chart lines."""
+    from app_builder.services.page_layout_intent import _bullets as _shared_bullets
+
+    return _shared_bullets(text)
 
 
 def _is_chart_bullet(line: str) -> bool:
@@ -86,8 +84,8 @@ def _is_kpi_candidate(line: str) -> bool:
     if re.search(
         r"\bkpi\b|yield|defect rate|scrap rate|rework|copq|units inspected|pass rate|open quality|"
         r"work order|mtbf|mttr|mean time|downtime|maintenance|availability|oee|"
-        r"revenue|sales|orders?|customers?|conversion|aov|cart|inventory|stock|fulfillment|"
-        r"throughput|utilization|headcount|churn|retention|nps|sla|uptime",
+        r"revenue|sales|orders?|customers?|conversion|aov|cart|inventory|stock|stockout|aging|"
+        r"fulfillment|throughput|utilization|headcount|churn|retention|nps|sla|uptime",
         line,
         re.I,
     ):

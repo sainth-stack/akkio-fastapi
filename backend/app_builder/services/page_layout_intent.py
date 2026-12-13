@@ -52,11 +52,42 @@ def _has_subsection_header(section: str, name: str) -> bool:
 
 
 def _bullets(text: str) -> List[str]:
+    """Collect PRD/prompt list entries: -, *, •, numbered, or plain metric/chart lines."""
     lines: List[str] = []
     for line in (text or "").splitlines():
-        m = re.match(r"^[\s]*[-*•]\s+(.+)$", line.strip())
+        raw = line.strip()
+        if not raw:
+            continue
+        m = re.match(r"^[-*•]\s+(.+)$", raw)
         if m:
             lines.append(m.group(1).strip())
+            continue
+        m = re.match(r"^\d+[\.\)]\s+(.+)$", raw)
+        if m:
+            lines.append(m.group(1).strip())
+            continue
+        if re.match(
+            r"^\*{0,2}\s*(purpose|kpis?|charts?|filters?|actions?|include|table\s*columns?|columns?)\s*:?\s*\*{0,2}$",
+            raw,
+            re.I,
+        ):
+            continue
+        if re.search(r"\bno kpis?\b|\bomit\b|\bn/?a\b|not applicable|leave empty", raw, re.I):
+            continue
+        if re.match(r"^#{1,4}\s+", raw):
+            continue
+        if re.match(r"^(line|bar|donut|pie)\s+chart\b", raw, re.I):
+            lines.append(raw)
+            continue
+        # Plain PRD lines under **KPIs:** (e.g. "Total Inventory Value") — not prose sentences.
+        if (
+            2 < len(raw) < 80
+            and not raw.endswith(":")
+            and not raw.startswith("(")
+            and len(raw.split()) <= 8
+            and not re.search(r"\b(with|including|screens?|build a|application pages)\b", raw, re.I)
+        ):
+            lines.append(raw)
     return lines
 
 

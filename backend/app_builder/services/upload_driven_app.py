@@ -682,49 +682,67 @@ def _default_analytics_line_charts(profile: Dict[str, Any]) -> List[Dict[str, An
     return blocks
 
 
-def _analytics_charts_from_prompt(
-    requirement: str,
-    profile: Dict[str, Any],
-) -> List[Dict[str, Any]]:
-    """Build exactly three Analytics line charts with Trend in each title."""
-    req = requirement or ""
-    # Prefer an Analytics *section* heading, not the "2. Analytics" screen list row.
+def _analytics_chart_titles_from_text(text: str) -> List[str]:
+    """Titles from Analytics numbered lists and PRD `Line chart: …` lines."""
+    req = text or ""
+    titles: List[str] = []
+    seen: set[str] = set()
+
+    def add(raw: str) -> None:
+        title = re.split(r"\s+[—\-–]\s+", (raw or "").strip(), maxsplit=1)[0].strip().rstrip(".")
+        title = re.sub(r"^(?:line|bar|donut|pie)\s+chart\s*:\s*", "", title, flags=re.I).strip()
+        if not title:
+            return
+        low = title.lower()
+        if re.match(r"^(dashboard|analytics|predict|observability|data)\b", low):
+            return
+        if re.search(r"\bonly these\b|\bno other\b|\bno kpi\b", low):
+            return
+        key = low
+        if key in seen:
+            return
+        seen.add(key)
+        titles.append(title)
+
     m = re.search(
         r"(?is)(?:^|\n)\s*analytics\s*[—\-–:][^\n]*\n"
         r"((?:\s*\d+[\.\)]\s*.+\n?)+?)"
         r"(?=\n\s*(?:predict|observability|dashboard|use only)\b|\Z)",
         req,
     )
-    in_analytics_section = bool(m)
     if m:
-        block = m.group(1)
-    else:
-        # Fallback: numbered lines that look like charts (Trend / by / vs).
-        lines = re.findall(
+        for line in re.findall(r"(?m)^\s*\d+[\.\)]\s*(.+)$", m.group(1)):
+            add(line)
+    # PRD markdown: **Charts:** / Line chart: Total Inventory Value Trend
+    for line in re.findall(
+        r"(?im)^\s*(?:[-*•]\s+)?(?:line|bar|donut|pie)\s+chart\s*:\s*(.+)$",
+        req,
+    ):
+        add(line)
+    if not titles:
+        for line in re.findall(
             r"(?m)^\s*\d+[\.\)]\s*(.+(?:\btrend\b|\bby\b|\bvs\b).+)$",
             req,
             flags=re.I,
-        )
-        block = "\n".join(f"{i+1}. {line}" for i, line in enumerate(lines))
+        ):
+            add(line)
+    return titles
 
+
+def _analytics_charts_from_prompt(
+    requirement: str,
+    profile: Dict[str, Any],
+    *,
+    prd: str = "",
+) -> List[Dict[str, Any]]:
+    """Build exactly three Analytics line charts with Trend in each title."""
+    titles = _analytics_chart_titles_from_text(f"{requirement or ''}\n{prd or ''}")
     blocks: List[Dict[str, Any]] = []
-    for i, line in enumerate(re.findall(r"(?m)^\s*\d+[\.\)]\s*(.+)$", block)):
-        title = re.split(r"\s+[—\-–]\s+", line.strip(), maxsplit=1)[0].strip().rstrip(".")
-        if not title:
-            continue
-        low = title.lower()
-        # Skip screen/KPI noise; when inside Analytics section keep chart-like titles
-        # even without the word "Trend" (inventory: "Value by Category", "X vs Y by Z").
-        if not in_analytics_section and "trend" not in low:
-            continue
-        if re.match(r"^(dashboard|analytics|predict|observability|data)\b", low):
-            continue
-        if re.search(r"\bonly these\b|\bno other\b|\bno kpi\b", low):
-            continue
-        series_keys = [k for k in _analytics_series_keys(title, profile) if k]
+    for i, raw_title in enumerate(titles):
+        series_keys = [k for k in _analytics_series_keys(raw_title, profile) if k]
         if not series_keys:
             continue
-        title = _ensure_trend_in_title(title)
+        title = _ensure_trend_in_title(raw_title)
         slug = re.sub(r"[^a-z0-9]+", "_", title.lower()).strip("_")[:48] or f"chart_{i}"
         x_key = _analytics_trend_x_key(profile, title)
         blocks.append(
@@ -1095,18 +1113,32 @@ def _enforce_upload_profile_layout(
     prd: str = "",
 ) -> Dict[str, Any]:
     """Replace LLM KPI/chart blocks with upload-profile bindings (manufacturing, vendor, inventory)."""
-    if is_support_ticket_profile(profile):
+    from app_builder.services.kpi_registry import (
+        dashboard_kpi_items_from_prompt,
+        resolve_dashboard_kpi_data_key,
+    )
+
+    prompt_kpis = dashboard_kpi_items_from_prompt(
+        prd=prd, requirement=requirement, page_title="Dashboard", page_id="dashboard"
+    )
+    # Inventory / manufacturing PRDs must never get support-ticket KPI/chart templates.
+    inventory_prd = bool(
+        re.search(
+            r"\b(inventory|warehouse|stockout|sku|reorder|stock qty|aging)\b",
+            f"{requirement or ''}\n{prd or ''}",
+            re.I,
+        )
+    )
+    if is_support_ticket_profile(profile) and not (inventory_prd and prompt_kpis):
         return _enforce_support_upload_layout(
             defn, profile, column_defs, requirement=requirement, prd=prd
         )
 
-    from app_builder.services.kpi_registry import resolve_dashboard_kpi_data_key
-
-    analytics_charts = _analytics_charts_from_prompt(requirement or "", profile)
+    analytics_charts = _analytics_charts_from_prompt(requirement or "", profile, prd=prd)
     # Never leave Analytics empty: if prompt charts failed to map, use profile charts.
     if not analytics_charts:
         analytics_charts = _chart_blocks_for_profile(profile, "analytics")
-    kpi_items = _dashboard_kpi_items_for_upload(
+    kpi_items = prompt_kpis or _dashboard_kpi_items_for_upload(
         defn, profile, requirement=requirement, prd=prd
     )
     kpi_data_key = "kpis_dashboard"
@@ -1213,7 +1245,7 @@ def _enforce_upload_profile_layout(
                 }
             )
         elif pid == "analytics" or "analytic" in page_title:
-            prompt_charts = _analytics_charts_from_prompt(requirement or "", profile)
+            prompt_charts = _analytics_charts_from_prompt(requirement or "", profile, prd=prd)
             # Prompt Analytics charts win; else profile; else any existing chart blocks.
             if prompt_charts:
                 blocks = prompt_charts
@@ -1310,7 +1342,23 @@ def _enforce_support_upload_layout(
         page_title=dash_title,
         page_id=dash_id,
     )
-    kpi_items = merge_prompt_labels_onto_canonical(support_kpi_items(), prompt_items)
+    # Explicit non-ticket prompt KPIs win entirely (do not pad with ticket templates).
+    ticketish = sum(
+        1
+        for it in prompt_items
+        if re.search(r"\bticket|resolution|critical \(open\)|in progress", str(it.get("label") or ""), re.I)
+    )
+    if prompt_items and ticketish < max(1, len(prompt_items) // 2):
+        kpi_items = list(prompt_items)
+        dash_charts = [
+            b
+            for b in (_dashboard_charts_from_kpis(kpi_items, profile) or dash_charts)
+        ][:3]
+        analytics_charts = _analytics_charts_from_prompt(
+            requirement or "", profile, prd=prd
+        ) or analytics_charts
+    else:
+        kpi_items = merge_prompt_labels_onto_canonical(support_kpi_items(), prompt_items)
     kpi_data_key = resolve_dashboard_kpi_data_key(defn)
     new_pages: List[Dict[str, Any]] = []
     for page in defn.get("pages") or []:

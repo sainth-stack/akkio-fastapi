@@ -127,28 +127,26 @@ def _screens_from_numbered_prompt_list(text: str) -> List[Dict[str, str]]:
         r"(?=\n\s*(?:[A-Za-z].*[—\-–:]|(?:dashboard|analytics|predict|observability|pages?|kpis?)\b)|\Z)",
         text,
     )
-    scope = block_match.group(1) if block_match else ""
-    if not scope:
-        # No Screens: heading — only accept known app page names from numbered lines.
-        scope = text
-        strict_known = True
-    else:
-        strict_known = False
+    from_screens_block = bool(block_match)
+    scope = block_match.group(1) if block_match else text
     out: List[Dict[str, str]] = []
     for m in re.finditer(
-        r"(?m)^\s*\d+[\.\)]\s*\**\s*([A-Za-z][A-Za-z0-9\s/&-]{1,40}?)\s*\**\s*:?\s*$",
+        # "1. **Dashboard:** Quality KPIs" / "1. Dashboard" → title Dashboard
+        r"(?m)^\s*\d+[\.\)]\s*\*{0,2}\s*([A-Za-z][A-Za-z0-9 /&-]{0,40}?)\s*\*{0,2}\s*(?::\s*.*)?$",
         scope,
     ):
         title = m.group(1).strip().rstrip(":")
         if _is_junk_screen_title(title):
             continue
-        if strict_known and _slug(title) not in _EXPLICIT_APP_PAGES and title.lower() not in _EXPLICIT_APP_PAGES:
+        if not _is_nav_screen_title(title):
             continue
-        if _is_nav_screen_title(title):
-            # KPI / chart metric lines are never screens (even if Screens: block mis-captured).
-            if _looks_like_kpi_or_chart_title(title):
-                continue
-            out.append({"id": _slug(title), "title": title, "purpose": title})
+        # KPI / chart metric lines are never screens.
+        if _looks_like_kpi_or_chart_title(title):
+            continue
+        # Outside a Screens: block, only keep plausible page names (not free-form metrics).
+        if not from_screens_block and not _is_plausible_app_page_name(title):
+            continue
+        out.append({"id": _slug(title), "title": title, "purpose": title})
     return out
 
 
