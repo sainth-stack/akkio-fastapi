@@ -66,12 +66,17 @@ def _best_numeric_field_for_label(lab: str, value_key: str, rows: List[Dict[str,
             if t not in {"inr", "lakh", "pct", "out", "of", "id"}
         ]
         score = sum(1 for t in tokens if t and t in blob)
-        if str(field).lower().replace("_", " ") in blob:
+        field_norm = str(field).lower().replace("_", " ")
+        if field_norm in blob or str(field).lower() in blob.replace(" ", "_"):
+            score += 2
+        # valueKey inventory_aging → inventory_aging_days
+        vk = (value_key or "").lower()
+        if vk and (vk in str(field).lower() or str(field).lower().startswith(vk)):
             score += 2
         if score > best_score:
             best_score = score
             best = str(field)
-    return best if best_score >= 2 else ""
+    return best if best_score >= 1 else ""
 
 
 def _compute_kpi_value(label: str, value_key: str, rows: List[Dict[str, Any]]) -> str:
@@ -117,16 +122,60 @@ def _compute_kpi_value(label: str, value_key: str, rows: List[Dict[str, Any]]) -
     if re.search(r"inventory value|stock value|total inventory", lab) or value_key in (
         "total_inventory_value",
         "inventory_value",
+        "inventory_value_inr",
     ):
+        # Prefer an explicit value column from the upload/template.
+        sample = rows[0] if rows else {}
+        value_cols = [
+            k
+            for k in sample.keys()
+            if re.search(r"inventory_value|stock_value|total_value", str(k), re.I)
+        ]
+        if value_cols:
+            total = sum(_num(r.get(value_cols[0])) or 0 for r in rows)
+            if total:
+                if total >= 10_000_000:
+                    return f"₹{total / 10_000_000:.2f}Cr"
+                if total >= 100_000:
+                    return f"₹{total / 100_000:.2f}L"
+                return f"₹{total:,.0f}"
         total = 0.0
         for r in rows:
-            qty = _num(r.get("quantity_on_hand")) or _num(r.get("on_hand")) or _num(r.get("qty")) or 0
-            cost = _num(r.get("unit_cost")) or _num(r.get("unit_price")) or 0
+            qty = (
+                _num(r.get("quantity_on_hand"))
+                or _num(r.get("on_hand"))
+                or _num(r.get("stock_qty"))
+                or _num(r.get("qty"))
+                or 0
+            )
+            cost = _num(r.get("unit_cost")) or _num(r.get("unit_cost_inr")) or _num(r.get("unit_price")) or 0
             total += qty * cost
         if total:
             if total >= 1_000_000:
                 return f"${total / 1_000_000:.2f}M"
             return f"${total:,.0f}"
+
+    if re.search(r"\baging\b", lab) or value_key in ("inventory_aging", "inventory_aging_days", "aging_days"):
+        aging_cols = [
+            k
+            for k in (rows[0].keys() if rows else [])
+            if re.search(r"aging", str(k), re.I)
+        ]
+        if aging_cols:
+            vals = [_num(r.get(aging_cols[0])) for r in rows]
+            nums = [v for v in vals if v is not None]
+            if nums:
+                return f"{sum(nums) / len(nums):.1f}"
+
+    if re.search(r"stockout", lab) or value_key in ("stockout_incidents", "stockouts"):
+        so_cols = [
+            k
+            for k in (rows[0].keys() if rows else [])
+            if re.search(r"stockout", str(k), re.I)
+        ]
+        if so_cols:
+            total = sum(_num(r.get(so_cols[0])) or 0 for r in rows)
+            return _fmt_count(total)
 
     if re.search(r"total materials|active materials|material count", lab) or value_key in (
         "total_materials",
@@ -1199,10 +1248,11 @@ def recompute_derived_data(defn: Dict[str, Any]) -> Dict[str, Any]:
                     smap = {key: _COUNT_METRIC for key in series_keys}
                 x_field = _chart_x_field(block, sample)
                 title_l = str(block.get("title") or "").lower()
-                # Analytics trend lineCharts keep a time axis when the block asked for period/date.
+                # Analytics trend lineCharts keep a time axis when the block asked for period/date/month.
+                declared_x = str(block.get("xAxisKey") or "")
                 wants_time_axis = (
                     btype == "lineChart"
-                    and str(block.get("xAxisKey") or "") in ("period", "date", "month", "week")
+                    and declared_x in ("period", "date", "month", "week")
                 ) or ("trend" in title_l and btype == "lineChart")
                 if not wants_time_axis:
                     if "risk" in title_l and "risk_level" in sample:
@@ -1210,7 +1260,14 @@ def recompute_derived_data(defn: Dict[str, Any]) -> Dict[str, Any]:
                     elif "category" in title_l and "category" in sample:
                         x_field = "category"
                 if wants_time_axis:
-                    x_field = "period"
+                    if declared_x in sample:
+                        x_field = declared_x
+                    elif "month" in sample:
+                        x_field = "month"
+                    elif "period" in sample or "date" in sample:
+                        x_field = "period" if "period" in sample else "date"
+                    else:
+                        x_field = "period"
                 if x_field in sample and x_field not in ("period", "date"):
                     bag[dk] = _aggregate_by_dimension(rows, x_field, series_keys, smap)
                     if re.search(r"inventory value|stock value", title_l) and (

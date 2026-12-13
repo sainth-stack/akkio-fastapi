@@ -556,10 +556,14 @@ def _analytics_trend_x_key(profile: Dict[str, Any], title: str = "") -> str:
     """Prefer a time axis for trend analysis; else the dimension named in the title."""
     low = (title or "").lower()
     date_f = str(profile.get("dateField") or "") or _pick_profile_field(
-        profile, "date", "period", "month", "week", "timestamp"
+        profile, "date", "period", "week", "timestamp"
     )
+    month_f = _pick_profile_field(profile, "month")
     if date_f:
         return "period"
+    if month_f:
+        # Template sheets often use Month labels (Jan, Feb) instead of dates.
+        return month_f
     category = str(profile.get("primaryCategory") or "") or _pick_profile_field(
         profile, "category", "status", "risk_level", "warehouse"
     )
@@ -581,33 +585,61 @@ def _analytics_series_keys(title: str, profile: Dict[str, Any]) -> List[str]:
     """Map an Analytics chart title onto one or more uploaded series fields."""
     low = (title or "").lower()
     measure = str(profile.get("primaryMeasure") or "") or _pick_profile_field(
-        profile, "stock_qty", "annual_spend_inr_lakh", "spend", "amount"
+        profile, "stock_qty", "inventory_value_inr", "annual_spend_inr_lakh", "spend", "amount"
     )
+    fields = {
+        str(c.get("field") or "")
+        for c in (profile.get("columns") or [])
+        if isinstance(c, dict) and c.get("field")
+    }
+
+    def _best_field(*cands: str) -> str:
+        hit = _pick_profile_field(profile, *cands)
+        if hit:
+            return hit
+        # Fuzzy: any uploaded field whose name shares key tokens with the title.
+        tokens = [t for t in re.split(r"[^a-z0-9]+", low) if len(t) > 2 and t not in {"trend", "by", "the", "and"}]
+        scored: List[tuple[int, str]] = []
+        for field in fields:
+            score = sum(1 for t in tokens if t in field)
+            if score:
+                scored.append((score, field))
+        if scored:
+            scored.sort(key=lambda x: (-x[0], x[1]))
+            return scored[0][1]
+        return ""
 
     if "defect" in low:
-        return [_pick_profile_field(profile, "defect_rate_pct", "defect_pct") or "defect_rate_pct"]
+        return [_best_field("defect_rate_pct", "defect_pct") or "defect_rate_pct"]
     if "on-time" in low or "otd" in low or "delivery" in low:
-        return [
-            _pick_profile_field(profile, "on_time_delivery_pct", "otd_pct") or "on_time_delivery_pct"
-        ]
+        return [_best_field("on_time_delivery_pct", "otd_pct") or "on_time_delivery_pct"]
     if "spend" in low or "procurement" in low:
-        return [measure or "annual_spend_inr_lakh"]
+        return [_best_field("annual_spend_inr_lakh", "spend", measure) or measure or "annual_spend_inr_lakh"]
     if "lead time" in low or "lead_time" in low:
-        return [_pick_profile_field(profile, "lead_time_days", "lead_time") or "lead_time_days"]
-    if "inventory value" in low or ("value" in low and "categor" in low):
-        series = (
-            _pick_profile_field(profile, "inventory_value", "stock_value", "stock_qty", measure)
-            or measure
-        )
+        return [_best_field("lead_time_days", "lead_time") or "lead_time_days"]
+    if "aging" in low:
+        return [_best_field("inventory_aging_days", "aging_days", "aging") or measure]
+    if "stockout" in low or ("incident" in low and "ticket" not in low):
+        return [_best_field("stockout_incidents", "stockout", "incidents") or measure]
+    if "inventory value" in low or re.search(r"\bvalue\b", low):
+        series = _best_field(
+            "inventory_value_inr",
+            "inventory_value",
+            "stock_value",
+            "stock_qty",
+            measure,
+        ) or measure
         return [series] if series else []
     if "reorder" in low or ("stock" in low and "vs" in low):
-        stock = _pick_profile_field(profile, "stock_qty", "quantity_on_hand", "quantity") or "stock_qty"
-        reorder = _pick_profile_field(profile, "reorder_level", "reorder_point") or "reorder_level"
+        stock = _best_field("stock_qty", "quantity_on_hand", "quantity") or "stock_qty"
+        reorder = _best_field("reorder_level", "reorder_point") or "reorder_level"
         return [stock, reorder]
     if "stock" in low or "quantity" in low or "qty" in low:
-        series = _pick_profile_field(profile, "stock_qty", "quantity_on_hand", "quantity") or measure
+        series = _best_field("stock_qty", "quantity_on_hand", "quantity") or measure
         return [series] if series else []
-    return [measure or "value"] if (measure or "value") else []
+    # Generic: title tokens → best matching numeric column, else primary measure.
+    fuzzy = _best_field()
+    return [fuzzy or measure or "value"] if (fuzzy or measure or "value") else []
 
 
 def _default_analytics_line_charts(profile: Dict[str, Any]) -> List[Dict[str, Any]]:

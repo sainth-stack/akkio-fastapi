@@ -418,6 +418,99 @@ class TestUploadDrivenVendor(unittest.TestCase):
         self.assertTrue(any("Inventory Value" in t for t in titles))
         self.assertFalse(any("ticket" in t.lower() for t in titles))
 
+    def test_workspace_inventory_value_template_maps_kpis_and_trends(self):
+        """Plant/Month/Inventory Value/Aging/Stockout sheets must not become ticket apps."""
+        from app_builder.services.operational_metrics_compute import apply_source_data_pipeline
+        from app_builder.services.prompt_source_upload import apply_uploaded_source
+
+        columns = [
+            "Plant",
+            "Month",
+            "Inventory Value Inr",
+            "Inventory Aging Days",
+            "Stockout Incidents",
+        ]
+        rows = [
+            {
+                "Plant": "Hyderabad",
+                "Month": "Jan",
+                "Inventory Value Inr": 4500000,
+                "Inventory Aging Days": 25,
+                "Stockout Incidents": 4,
+            },
+            {
+                "Plant": "Chennai",
+                "Month": "Jan",
+                "Inventory Value Inr": 3800000,
+                "Inventory Aging Days": 35,
+                "Stockout Incidents": 6,
+            },
+            {
+                "Plant": "Hyderabad",
+                "Month": "Feb",
+                "Inventory Value Inr": 4700000,
+                "Inventory Aging Days": 28,
+                "Stockout Incidents": 3,
+            },
+        ]
+        upload = {"filename": "Workspace_data_template.xlsx", "columns": columns, "rows": rows}
+        prd = (
+            "### Dashboard\n**KPIs:**\n\n"
+            "Total Inventory Value\nInventory Aging\nStockout Incidents\n\n"
+            "### Analytics\n**Charts:**\n\n"
+            "Line chart: Total Inventory Value Trend\n"
+            "Line chart: Inventory Aging Trend\n"
+            "Line chart: Stockout Incidents Trend\n"
+        )
+        req = "Manufacturing Inventory Management. Screens: 1. Dashboard 2. Analytics 3. Predict 4. Observability"
+        defn = {
+            "meta": {"appName": "Workspace", "domain": "manufacturing"},
+            "navigation": [
+                {"label": "Dashboard", "path": "/", "pageId": "dashboard"},
+                {"label": "Analytics", "path": "/analytics", "pageId": "analytics"},
+            ],
+            "pages": [
+                {"id": "dashboard", "title": "Dashboard", "blocks": []},
+                {"id": "analytics", "title": "Analytics", "blocks": []},
+            ],
+            "data": {},
+        }
+        out = apply_uploaded_source(defn, upload, requirement=req, prd=prd)
+        out = apply_source_data_pipeline(
+            out, requirement=req, prd=prd, seed_if_empty=False, recompute_from_source=True
+        )
+        profile = (out.get("meta") or {}).get("dataProfile") or {}
+        self.assertEqual(profile.get("domain"), "inventory")
+        self.assertNotEqual(profile.get("blueprint"), "support_tickets")
+        dash = next(p for p in out["pages"] if p.get("id") == "dashboard")
+        kpi = next(b for b in dash["blocks"] if b.get("type") == "kpiRow")
+        labels = [str(i.get("label") or "") for i in kpi.get("items") or []]
+        self.assertEqual(labels, ["Total Inventory Value", "Inventory Aging", "Stockout Incidents"])
+        bag = (out.get("data") or {}).get("kpis_dashboard") or {}
+        self.assertNotIn("total_tickets", bag)
+        self.assertTrue(str(bag.get("total_inventory_value") or "").startswith("₹"))
+        self.assertNotIn(str(bag.get("inventory_aging") or ""), {"", "—"})
+        self.assertEqual(str(bag.get("stockout_incidents")), "13")
+        analytics = next(p for p in out["pages"] if p.get("id") == "analytics")
+        charts = [
+            b
+            for b in analytics.get("blocks") or []
+            if isinstance(b, dict) and b.get("type") == "lineChart"
+        ]
+        self.assertEqual(len(charts), 3)
+        for chart in charts:
+            series = [str(s.get("dataKey") or "") for s in chart.get("series") or []]
+            self.assertTrue(series)
+            self.assertTrue(
+                any(
+                    key in {"inventory_value_inr", "inventory_aging_days", "stockout_incidents"}
+                    for key in series
+                ),
+                msg=series,
+            )
+            points = (out.get("data") or {}).get(str(chart.get("dataKey") or "")) or []
+            self.assertGreaterEqual(len(points), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

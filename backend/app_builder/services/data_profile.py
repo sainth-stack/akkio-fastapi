@@ -142,11 +142,22 @@ def profile_columns(
         blueprint = "scorecard"
 
     domain = "generic"
-    if ticket_table or re.search(r"ticket|case_id|helpdesk|incident", fields_blob, re.I):
+    # Inventory columns like stockout_incidents contain "incident" — do not treat as helpdesk.
+    inventory_like = bool(
+        re.search(
+            r"sku|inventory|warehouse|reorder|stock_qty|stockout|aging_days|unit_cost",
+            fields_blob,
+            re.I,
+        )
+    )
+    if ticket_table or (
+        re.search(r"ticket|case_id|helpdesk|assigned_agent|requester", fields_blob, re.I)
+        and not inventory_like
+    ):
         domain = "support"
     elif re.search(r"vendor|supplier", fields_blob, re.I):
         domain = "vendor"
-    elif re.search(r"sku|inventory|warehouse|reorder", fields_blob, re.I):
+    elif inventory_like:
         domain = "inventory"
     elif re.search(r"po_|purchase|requisition", fields_blob, re.I):
         domain = "procurement"
