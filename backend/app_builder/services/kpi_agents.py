@@ -40,9 +40,9 @@ EmitFn = Callable[[Dict[str, Any]], Awaitable[None]]
 # added latency is ~stages × delay, not × agents). Set KPI_AGENT_STAGE_DELAY=0 to disable.
 def _stage_delay() -> float:
     try:
-        return float(os.environ.get("KPI_AGENT_STAGE_DELAY", "0.18"))
+        return float(os.environ.get("KPI_AGENT_STAGE_DELAY", "0.45"))
     except ValueError:
-        return 0.18
+        return 0.45
 
 
 async def _beat(extra: float = 0.0) -> None:
@@ -1055,7 +1055,7 @@ async def run_kpi_agents_phase(
 
     async def _one(spec: Dict[str, Any]):
         async with sem:
-            await _beat(0.05 * int(spec["order"]))
+            await _beat(0.12 * (int(spec["order"]) - 1))
             await emit(event_payload(spec, "agent_start", f"{spec['name']}: deriving spec from KPI «{spec['kpi']['label']}»", stage="spec", pct=STAGE_PCT["spec"]))
             b = AgentBuild(spec, base, rows, roles)
             msg = await asyncio.to_thread(b.bind)
@@ -1102,7 +1102,7 @@ async def run_agent_codegen_events(
     bag = _bag(defn)
 
     async def _one(a: Dict[str, Any]) -> None:
-        await _beat(0.04 * int(a.get("order") or 0))
+        await _beat(0.10 * max(0, int(a.get("order") or 1) - 1))
         spec = {
             "eventId": f"{AGENT_EVENT_PREFIX}{a['order']}_{a['id']}",
             "name": a["name"],

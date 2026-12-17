@@ -40,7 +40,7 @@ const ProgressBar = ({ pct, color, height = 8 }) => (
 );
 
 /** Live per-KPI agent cards with a percentage bar for each agent and an overall bar. */
-const KpiAgentsPanel = ({ agents }) => {
+const KpiAgentsPanel = ({ agents, embedded = false }) => {
     const entries = getKpiAgentEntries(agents);
     if (!entries.length) return null;
     const overall = kpiAgentsOverallPct(entries);
@@ -51,7 +51,7 @@ const KpiAgentsPanel = ({ agents }) => {
         <div
             style={{
                 maxWidth: 900,
-                margin: '0 auto 28px auto',
+                margin: embedded ? 0 : '0 auto 28px auto',
                 background: 'white',
                 borderRadius: 10,
                 border: '1px solid #e2e8f0',

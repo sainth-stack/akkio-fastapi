@@ -14,6 +14,18 @@ const AgentsView = ({
     const hasKpiAgents = allEntries.some(([, info]) => isKpiAgentEntry(info));
     const entries = sortAgentEntries(allEntries.filter(([, info]) => !isKpiAgentEntry(info)), { sapDomain });
     const [showDetails, setShowDetails] = useState({});
+    // KPI agents are derived from the finished app definition, so they appear in the timeline right
+    // after the App Definition step (not before) and only once that step is done / agents started.
+    const definitionAgentName = ['app_definition_agent', 'sap_data_definition_agent'].find((n) =>
+        entries.some(([name]) => name === n)
+    );
+    const definitionDone = definitionAgentName
+        ? agents?.[definitionAgentName]?.status === 'complete'
+        : false;
+    const kpiAgentStarted = allEntries.some(
+        ([, info]) => isKpiAgentEntry(info) && info?.status && info.status !== 'pending'
+    );
+    const showKpiPanel = hasKpiAgents && (definitionDone || kpiAgentStarted);
 
     if (!entries.length && !hasKpiAgents) {
         return (
@@ -159,7 +171,6 @@ const AgentsView = ({
                 overflowY: 'auto',
                 padding: '24px'
             }}>
-                <KpiAgentsPanel agents={agents} />
                 <div className="agents-timeline" style={{ position: 'relative', maxWidth: '900px', margin: '0 auto' }}>
                     {entries.map(([name, info], index) => {
                         const status = info?.status || 'pending';
@@ -171,7 +182,8 @@ const AgentsView = ({
                         const runningLabel = lastProgress || info?.message || 'Processing...';
 
                         return (
-                            <div key={name} style={{ position: 'relative', paddingLeft: '48px', paddingBottom: '28px' }}>
+                            <React.Fragment key={name}>
+                            <div style={{ position: 'relative', paddingLeft: '48px', paddingBottom: '28px' }}>
                                 {/* Timeline line */}
                                 {!isLast && (
                                     <div style={{
@@ -446,8 +458,19 @@ const AgentsView = ({
 
                                 </div>
                             </div>
+                            {showKpiPanel && name === definitionAgentName && (
+                                <div style={{ paddingLeft: '48px', paddingBottom: '28px' }}>
+                                    <KpiAgentsPanel agents={agents} embedded />
+                                </div>
+                            )}
+                            </React.Fragment>
                         );
                     })}
+                    {showKpiPanel && !definitionAgentName && (
+                        <div style={{ paddingLeft: '48px', paddingBottom: '28px' }}>
+                            <KpiAgentsPanel agents={agents} embedded />
+                        </div>
+                    )}
                 </div>
 
                 {entries.length > 0 && allEntries.every(([_, info]) => info?.status === 'complete') && (
