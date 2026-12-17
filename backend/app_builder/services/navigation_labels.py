@@ -117,6 +117,10 @@ def _prune_junk_nav_pages(defn: Dict[str, Any]) -> Dict[str, Any]:
 
     # keep_ids are always retained regardless of plausibility checks
     keep_ids = {"predict", "observability", "create_ticket", "similar_tickets"}
+    agent_ids = {
+        str(p.get("id") or "") for p in pages_in if str(p.get("id") or "").startswith("agent_")
+    }
+    keep_ids |= agent_ids
     requirement = str((out.get("meta") or {}).get("requirement") or "")
     keep_named_rag = bool(re.search(r"\brag\b", requirement, re.I))
     pages = [
@@ -211,6 +215,10 @@ def normalize_definition_navigation(defn: Dict[str, Any]) -> Dict[str, Any]:
         if page_id == "similar_tickets" and path != "/similar-tickets":
             path = "/similar-tickets"
         seen_paths.add(path)
+
+        if page_id.startswith("agent_"):
+            new_nav.append({**item, "pageId": page_id})
+            continue
 
         page_match = next((p for p in pages if isinstance(p, dict) and str(p.get("id")) == page_id), None)
         raw = str((page_match or {}).get("title") or item.get("label") or page_id)

@@ -16,7 +16,7 @@ from app_builder.services.app_definition_generator import extract_screens_from_p
 
 EmitFn = Callable[[Dict[str, Any]], Awaitable[None]]
 
-_STEP_SEC = 0.11
+_STEP_SEC = 0.02
 
 
 async def _tick() -> None:
@@ -124,7 +124,7 @@ async def run_app_definition_phase(
         AGENT_APP_DEFINITION,
         f"Validated {n_pages} pages, {block_count} blocks, {n_mock} mock datasets",
     )
-    for nav in definition.navigation[:6]:
+    for nav in [n for n in definition.navigation if not str(n.pageId).startswith("agent_")][:6]:
         await _progress(emit, AGENT_APP_DEFINITION, f"Nav: {nav.label} → {nav.path} ({nav.pageId})")
     await emit({
         "event": "agent_complete",
@@ -148,8 +148,13 @@ async def run_coding_phase(
     })
     await _progress(emit, AGENT_CODING, "Template: base-frontend-vite-mui (renderer + UI kit)")
     await _progress(emit, AGENT_CODING, f"Writing frontend/src/mock/data.json ({data_json_kb:.1f} KB)")
-    for p in definition.pages[:8]:
+    for p in [p for p in definition.pages if not str(p.id).startswith("agent_")][:8]:
         await _progress(emit, AGENT_CODING, f"Serialized page «{p.title}» ({len(p.blocks)} blocks)")
+    from app_builder.services.kpi_agents import run_agent_codegen_events
+
+    await run_agent_codegen_events(
+        definition.model_dump(mode="json"), emit, stage="code", verb="coded"
+    )
     await _progress(emit, AGENT_CODING, "Generating frontend/src/theme/tokens.ts from AppDefinition.theme")
     await _progress(emit, AGENT_CODING, "Enabling resolveJsonModule in tsconfig.json")
     await emit({
@@ -166,8 +171,13 @@ async def run_integration_phase(emit: EmitFn, *, definition: Any, template_name:
         "message": "Wiring routes, shell, and JSON-driven renderer…",
     })
     await _progress(emit, AGENT_INTEGRATION, f"AppShell: {definition.meta.appName}")
-    for nav in definition.navigation:
+    for nav in [n for n in definition.navigation if not str(n.pageId).startswith("agent_")]:
         await _progress(emit, AGENT_INTEGRATION, f"Route {nav.path} → PageRenderer({nav.pageId})")
+    from app_builder.services.kpi_agents import run_agent_codegen_events
+
+    dumped = definition.model_dump(mode="json")
+    await run_agent_codegen_events(dumped, emit, stage="route", verb="routed")
+    await run_agent_codegen_events(dumped, emit, stage="verify", verb="verified and live")
     await _progress(emit, AGENT_INTEGRATION, "BlockRenderer: KPI rows, charts, tables bound to mock keys")
     await _progress(emit, AGENT_INTEGRATION, f"ThemeProvider: runtime palette from {template_name}")
     await emit({

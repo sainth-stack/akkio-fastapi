@@ -54,6 +54,8 @@ def _best_numeric_field_for_label(lab: str, value_key: str, rows: List[Dict[str,
     best = ""
     best_score = 0
     for field, sample in rows[0].items():
+        if re.search(r"(^|_)id$|_no$|_number$|(^|_)code$|uuid", str(field), re.I) and not isinstance(sample, (int, float)):
+            continue  # identifiers (vendor_id "VND-1001") are never a KPI measure
         if _num(sample) is None and not isinstance(sample, (int, float)):
             # still allow numeric-looking strings
             if _num(sample) is None:
@@ -77,6 +79,39 @@ def _best_numeric_field_for_label(lab: str, value_key: str, rows: List[Dict[str,
             best_score = score
             best = str(field)
     return best if best_score >= 1 else ""
+
+
+def _spend_field(rows: List[Dict[str, Any]]) -> str:
+    """Pick the money column of an upload: spend / spend_inr / amount / order_value / revenue ..."""
+    if not rows:
+        return ""
+    for f in ("spend", "annual_spend_inr_lakh", "order_value", "order_total", "amount", "revenue", "sales_amount"):
+        if f in rows[0]:
+            return f
+    for f in rows[0].keys():
+        if re.search(r"spend|amount|revenue|order_value|cost|price", str(f), re.I) and not re.search(
+            r"(^|_)id$|_no$|code$|pct|rate|percent", str(f), re.I
+        ):
+            nums = [_num(r.get(f)) for r in rows[:12]]
+            if sum(1 for n in nums if n is not None) >= 3:
+                return str(f)
+    return ""
+
+
+def _fmt_money_total(total: float, field: str) -> str:
+    if "inr_lakh" in field:
+        return f"₹{total:,.0f} L"
+    if "inr" in field.lower():
+        if total >= 10_000_000:
+            return f"₹{total / 10_000_000:.2f}Cr"
+        if total >= 100_000:
+            return f"₹{total / 100_000:.2f}L"
+        return f"₹{total:,.0f}"
+    if total >= 1_000_000:
+        return f"${total / 1_000_000:.2f}M"
+    if total >= 100_000:
+        return f"${total / 1_000:.0f}K"
+    return f"${total:,.0f}"
 
 
 def _compute_kpi_value(label: str, value_key: str, rows: List[Dict[str, Any]]) -> str:
@@ -330,7 +365,14 @@ def _compute_kpi_value(label: str, value_key: str, rows: List[Dict[str, Any]]) -
     if value_key == "total_records" or (_slug(label) == "records" and value_key in ("total_records", "record_count")):
         return _fmt_count(len(rows))
 
-    if value_key in ("total_primary_spend", "total_primary_measure", "total_spend"):
+    if value_key in ("total_primary_spend", "total_primary_measure", "total_spend") or (
+        re.search(r"\bspend\b", lab) and re.search(r"\b(total|overall)\b", lab)
+    ):
+        sf = _spend_field(rows)
+        if sf and sf not in ("spend", "annual_spend_inr_lakh", "order_value", "order_total", "amount", "revenue", "sales_amount"):
+            total = sum(_num(r.get(sf)) or 0 for r in rows)
+            if total:
+                return _fmt_money_total(total, sf)
         for field in (
             "spend",
             "annual_spend_inr_lakh",
@@ -354,6 +396,8 @@ def _compute_kpi_value(label: str, value_key: str, rows: List[Dict[str, Any]]) -
 
     if value_key.startswith("avg_"):
         field = value_key[4:]
+        if rows and field not in rows[0] and value_key in rows[0]:
+            field = value_key  # column itself is named avg_*
         vals = [_num(r.get(field)) for r in rows]
         nums = [v for v in vals if v is not None]
         if nums:
@@ -362,10 +406,16 @@ def _compute_kpi_value(label: str, value_key: str, rows: List[Dict[str, Any]]) -
 
     if value_key == "high_risk_count" or ("high" in lab and "risk" in lab):
         high = 0
+        high_ids: set = set()
         for r in rows:
             risk = str(r.get("risk_level") or r.get("risk") or "").lower()
             if "high" in risk:
                 high += 1
+                vid = r.get("vendor_id") or r.get("supplier_id") or r.get("vendor_name") or r.get("supplier_name")
+                if vid:
+                    high_ids.add(str(vid))
+        if high_ids and re.search(r"vendor|supplier", lab):
+            return _fmt_count(len(high_ids))  # distinct vendors, not monthly records
         return _fmt_count(high)
 
     if value_key == "category_group_count":
@@ -375,7 +425,9 @@ def _compute_kpi_value(label: str, value_key: str, rows: List[Dict[str, Any]]) -
                 return _fmt_count(len(groups))
         return _fmt_count(len(rows))
 
-    if re.search(r"\bvendor\b|\bsupplier\b", lab) and re.search(r"count|total|active", lab):
+    if re.search(r"\bvendor\b|\bsupplier\b", lab) and re.search(r"count|total|active", lab) and not re.search(
+        r"spend|cost|amount|value|delivery|defect|rate", lab
+    ):
         ids = {str(r.get("vendor_id") or r.get("supplier_id") or r.get("vendor_name") or i) for i, r in enumerate(rows)}
         return _fmt_count(len(ids))
 
@@ -1480,6 +1532,29 @@ def apply_source_data_pipeline(
     project_id: str = "",
     recompute_from_source: Optional[bool] = None,
 ) -> Dict[str, Any]:
+    """Recompute data from source rows, then (re)attach one AI agent screen per Dashboard KPI."""
+    from app_builder.services.kpi_agents import apply_kpi_agents, strip_kpi_agents
+
+    out = _apply_source_data_pipeline_core(
+        strip_kpi_agents(defn),
+        requirement=requirement,
+        prd=prd,
+        seed_if_empty=seed_if_empty,
+        project_id=project_id,
+        recompute_from_source=recompute_from_source,
+    )
+    return apply_kpi_agents(out, requirement=requirement, prd=prd)
+
+
+def _apply_source_data_pipeline_core(
+    defn: Dict[str, Any],
+    *,
+    requirement: str = "",
+    prd: str = "",
+    seed_if_empty: bool = False,
+    project_id: str = "",
+    recompute_from_source: Optional[bool] = None,
+) -> Dict[str, Any]:
     from app_builder.services.source_data_constants import (
         DEFAULT_SOURCE_SEED_ROWS,
         MAX_AUTO_SOURCE_ROWS,
@@ -1532,6 +1607,20 @@ def apply_source_data_pipeline(
         out.pop("mock", None)
         out = _refresh_display_from_shared_rows(out)
         out = uniquify_block_data_keys(out)
+        pgs = [p for p in (out.get("pages") or []) if isinstance(p, dict)]
+        if len({p.get("id") for p in pgs}) != len(pgs):
+            keep: Dict[Any, Dict[str, Any]] = {}
+            for p in pgs:  # repeated page id from an LLM shell: keep the richest copy
+                cur = keep.get(p.get("id"))
+                if cur is None or len(p.get("blocks") or []) > len(cur.get("blocks") or []):
+                    keep[p.get("id")] = p
+            seen_ids: set = set()
+            out["pages"] = [keep[p.get("id")] for p in pgs if not (p.get("id") in seen_ids or seen_ids.add(p.get("id")))]
+            seen_nav_ids: set = set()
+            out["navigation"] = [
+                n for n in (out.get("navigation") or [])
+                if not (isinstance(n, dict) and (n.get("pageId") in seen_nav_ids or seen_nav_ids.add(n.get("pageId"))))
+            ]
         validate_generated_definition(out)
         from app_builder.services.navigation_labels import normalize_definition_navigation
 

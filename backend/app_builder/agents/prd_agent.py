@@ -80,6 +80,13 @@ async def stream_prd_generation(
         }
         return
 
+    try:
+        from app_builder.services.kpi_agents import ensure_agents_section
+
+        full_prd = ensure_agents_section(full_prd, requirement)
+    except Exception:
+        pass
+
     # Parse the plan from the PRD
     yield {
         "event": "prd_complete",

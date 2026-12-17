@@ -65,10 +65,12 @@ class TestUploadDrivenVendor(unittest.TestCase):
         dash = next(p for p in piped["pages"] if p.get("id") == "dashboard")
         kpi = next(b for b in dash["blocks"] if b.get("type") == "kpiRow")
         self.assertTrue(len(kpi.get("items") or []) >= 3)
-        self.assertEqual(
-            [n.get("pageId") for n in piped.get("navigation") or []],
-            ["dashboard", "analytics", "predict"],
-        )
+        nav_ids = [n.get("pageId") for n in piped.get("navigation") or []]
+        self.assertEqual([i for i in nav_ids if not str(i).startswith("agent_")], ["dashboard", "analytics", "predict"])
+        # one AI agent per Dashboard KPI, grouped in the sidebar
+        agent_nav = [n for n in piped["navigation"] if str(n.get("pageId")).startswith("agent_")]
+        self.assertEqual(len(agent_nav), len(kpi.get("items") or []))
+        self.assertTrue(all(n.get("group") == "AI Agents" for n in agent_nav))
 
     def test_runtime_csv_reupload_single_source(self):
         from app_builder.services.data_import_service import merge_upload_bytes

@@ -1,4 +1,4 @@
-import { Box, Grid, Typography } from '@mui/material';
+import { Box, Chip, Grid, Paper, Typography } from '@mui/material';
 import BlockRenderer from './BlockRenderer';
 import { shouldShowPageSubtitle } from './displayUtils';
 import { PageFilterProvider } from './PageFilterContext';
@@ -57,11 +57,48 @@ export default function PageRenderer({ pageId }: { pageId: string }) {
     definition.meta?.domain === 'sap' ||
     (definition.meta?.capabilities || []).includes('sap_similar_tickets');
 
+  const agent =
+    page.kind === 'agent' || pageId.startsWith('agent_')
+      ? (definition.meta?.agents || []).find((a) => a.pageId === pageId)
+      : undefined;
+  const agentCore = agent ? agent.name.replace(/\s+agent$/i, '') : '';
+
   return (
     <PageFilterProvider>
       <Box sx={{ maxWidth: 1440, mx: 'auto' }}>
         {isDashboard && !isSapDomain ? <DataUploadHint /> : null}
-        {showSubtitle ? (
+        {agent ? (
+          <Paper
+            elevation={0}
+            sx={{
+              p: 2.5,
+              mb: 3,
+              borderRadius: 2.5,
+              border: '1px solid',
+              borderColor: 'divider',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 2,
+              flexWrap: 'wrap',
+            }}
+          >
+            <Chip label={agent.badge} color="primary" size="small" sx={{ fontWeight: 700 }} />
+            <Box sx={{ flex: 1, minWidth: 220 }}>
+              <Typography variant="h6" fontWeight={700} letterSpacing="-0.01em">
+                {agentCore} Overview
+              </Typography>
+              {agent.objective ? (
+                <Typography variant="body2" color="text.secondary">
+                  {agent.objective}
+                </Typography>
+              ) : null}
+            </Box>
+            {agent.kpi?.label ? (
+              <Chip variant="outlined" size="small" label={`KPI: ${agent.kpi.label}`} />
+            ) : null}
+          </Paper>
+        ) : null}
+        {showSubtitle && !agent ? (
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2.5 }}>
             {page.subtitle}
           </Typography>

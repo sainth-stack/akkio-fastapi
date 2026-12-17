@@ -11,6 +11,8 @@ from app_builder.services.app_definition_generator import (
     resolve_app_display_name,
 )
 
+from app_builder.services.kpi_agents import AGENTS_PRD_RULES
+
 _GENERIC_PRD_SYSTEM = """You are a Product Requirements Document (PRD) specialist.
 Write a CLEAR, prompt-faithful PRD in Markdown. The user's prompt is the single source of truth.
 
@@ -49,7 +51,9 @@ Formatting:
 - Do not duplicate the same widget on every page unless the prompt says so.
 - **KPIs:** subsection ONLY on the Dashboard (or Home/Overview) page — never on other pages. Other pages use Charts, Table columns, Filters, Actions as needed.
 - Do not add a Tech Stack section unless building a fullstack enterprise app.
-- The generated app includes an in-app **Data assistant** chat (floating button) that answers from KPI/chart/table data — keep metrics in data.json consistent with PRD labels."""
+- After **Application Pages**, add the `## AI Agents` section described below.
+- The generated app includes an in-app **Data assistant** chat (floating button) that answers from KPI/chart/table data — keep metrics in data.json consistent with PRD labels.
+""" + AGENTS_PRD_RULES
 
 
 def _asks_maintenance(requirement: str) -> bool:
@@ -223,6 +227,7 @@ Required Markdown outline:
 ## Application Pages
 {page_block}
 {kpi_defs}
+{AGENTS_PRD_RULES}
 ## Functional Requirements
 
 ## Non-Functional Requirements

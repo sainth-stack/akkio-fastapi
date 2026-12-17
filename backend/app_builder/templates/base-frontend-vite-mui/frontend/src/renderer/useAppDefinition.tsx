@@ -17,6 +17,18 @@ export interface AppDefinition {
     description: string;
     domain: string;
     capabilities?: string[];
+    agents?: Array<{
+      id: string;
+      order: number;
+      name: string;
+      badge: string;
+      pageId: string;
+      path: string;
+      objective?: string;
+      kpi?: { label: string; valueKey: string };
+      measure?: string;
+      dimensions?: string[];
+    }>;
     dataSource?: string;
     dataModel?: string;
     sourceDatasets?: Array<{
@@ -34,8 +46,22 @@ export interface AppDefinition {
     };
   };
   theme: Record<string, unknown>;
-  navigation: Array<{ label: string; path: string; icon: string; pageId: string }>;
-  pages: Array<{ id: string; title: string; subtitle?: string; blocks: Array<Record<string, unknown>> }>;
+  navigation: Array<{
+    label: string;
+    path: string;
+    icon: string;
+    pageId: string;
+    group?: string;
+    badge?: string;
+  }>;
+  pages: Array<{
+    id: string;
+    title: string;
+    subtitle?: string;
+    kind?: string;
+    agentId?: string;
+    blocks: Array<Record<string, unknown>>;
+  }>;
   data?: Record<string, unknown>;
   mock?: Record<string, unknown>;
 }

@@ -103,6 +103,14 @@ _EXPLICIT_APP_PAGES = frozenset(
 )
 
 
+_DOC_SECTION_TITLE = re.compile(
+    r"^(?:application pages?|product overview|overview of|business requirements?|functional requirements?|"
+    r"non-?functional requirements?|kpi definitions?|process flows?|use cases?|maintenance status workflow|"
+    r"observability scope note|material / inventory kpis.*|(?:ai\s+)?(?:kpi\s+)?agents?)\s*$",
+    re.I,
+)
+
+
 def _is_junk_screen_title(title: str) -> bool:
     t = (title or "").strip().lower()
     if not t:
@@ -207,7 +215,10 @@ _WIDGET_NOT_PAGE = re.compile(
 )
 
 _RESERVED_SCREEN_IDS = frozenset(
-    {"predict", "observability", "chat", "rag_chat", "llm", "tokens", "outputs", "model_cost"}
+    {
+        "predict", "observability", "chat", "rag_chat", "llm", "tokens", "outputs", "model_cost",
+        "ai_agents", "agents", "kpi_agents",
+    }
 )
 
 
@@ -300,6 +311,17 @@ def _screens_from_requirement_phrase(text: str) -> List[Dict[str, str]]:
     numbered = _screens_from_numbered_prompt_list(text)
     if len(numbered) >= 2:
         return numbered
+    # Inline numbering on one line: "Screens: 1. Dashboard 2. Analytics 3. Predict 4. Observability"
+    inline = re.search(r"(?im)^\s*(?:screens?|pages?)\s*:\s*(\d+[\.\)]\s*[^\n]+)$", text)
+    if inline:
+        items = [
+            re.sub(r"[\s,;]+$", "", c).strip()
+            for c in re.split(r"\d+[\.\)]\s+", inline.group(1))
+            if c.strip()
+        ]
+        inl = [_screen_dict(n) for n in items if n and len(n) <= 40 and _is_plausible_app_page_name(n)]
+        if len(inl) >= 2:
+            return inl
     comma = _screens_from_comma_page_list(text)
     if len(comma) >= 2:
         return comma
@@ -423,6 +445,7 @@ def _screens_from_blueprint_nav(blueprint: Any) -> List[Dict[str, str]]:
 
 def _dedupe_screens(screens: List[Dict[str, str]]) -> List[Dict[str, str]]:
     seen: set = set()
+    seen_titles: set = set()
     out: List[Dict[str, str]] = []
     allowed_reserved = frozenset({"predict", "observability", "rag_chat"})
     for s in screens:
@@ -430,9 +453,11 @@ def _dedupe_screens(screens: List[Dict[str, str]]) -> List[Dict[str, str]]:
         if not _is_plausible_app_page_name(title):
             continue
         sid = s.get("id") or _slug(title or "page")
-        if (sid in _RESERVED_SCREEN_IDS and sid not in allowed_reserved) or sid in seen:
+        tkey = _slug(re.sub(r"^\d+[\.\)]\s*", "", title))
+        if (sid in _RESERVED_SCREEN_IDS and sid not in allowed_reserved) or sid in seen or tkey in seen_titles:
             continue
         seen.add(sid)
+        seen_titles.add(tkey)
         out.append({**s, "id": sid})
     return out
 
@@ -445,6 +470,8 @@ def extract_screens_from_plan(
     plan_json: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, str]]:
     plan_json = plan_json or {}
+    # The generated "## AI Agents" section is prose about agents, never a source of app screens.
+    prd = re.sub(r"(?ims)^##\s*(?:ai\s+)?(?:kpi\s+)?agents?\b.*?(?=^##\s|\Z)", "", prd or "")
     combined = "\n".join([requirement, prd, uiux])
 
     req_from_requirement = _dedupe_screens(_screens_from_requirement_phrase(requirement or ""))
@@ -466,8 +493,16 @@ def extract_screens_from_plan(
                 collected.extend(_screens_from_blueprint_nav(bp))
             collected.extend(req_screens)
 
-            for m in re.finditer(r"(?m)^#+\s*(.+)$", prd or ""):
-                t = re.sub(r"^\d+[\.\)]\s*", "", m.group(1).strip())
+            in_agents_section = False
+            for m in re.finditer(r"(?m)^(#+)\s*(.+)$", prd or ""):
+                level = len(m.group(1))
+                if level == 1:
+                    continue  # H1 is the document/app title, not a screen
+                t = re.sub(r"^\d+[\.\)]\s*", "", m.group(2).strip())
+                if level <= 2:
+                    in_agents_section = bool(re.match(r"(?:ai\s+)?(?:kpi\s+)?agents?\b", t, re.I))
+                if in_agents_section or _DOC_SECTION_TITLE.match(t):
+                    continue
                 if _is_nav_screen_title(t) and not t.lower().startswith(("prd", "goal", "feature")):
                     collected.append({"id": _slug(t), "title": t, "purpose": t})
 
@@ -924,6 +959,21 @@ def finalize_app_definition(
     from app_builder.services.prd_structure_parser import page_prompt_context
     from app_builder.services.app_theme_generator import ensure_app_visual_identity
 
+    # LLM shells occasionally repeat a page id (e.g. two "dashboard" pages): keep the richest copy.
+    try:
+        best: Dict[str, Any] = {}
+        for p in defn.pages:
+            cur = best.get(p.id)
+            if cur is None or len(p.blocks or []) > len(cur.blocks or []):
+                best[p.id] = p
+        if len(best) != len(defn.pages):
+            seen_pages: set = set()
+            defn.pages = [best[p.id] for p in defn.pages if not (p.id in seen_pages or seen_pages.add(p.id))]
+        seen_nav: set = set()
+        defn.navigation = [n for n in defn.navigation if not (n.pageId in seen_nav or seen_nav.add(n.pageId))]
+    except Exception:
+        pass
+
     upload = (plan_json or {}).get("source_upload") if isinstance(plan_json, dict) else None
     rag_upload = (plan_json or {}).get("rag_upload") if isinstance(plan_json, dict) else None
     if "llm" not in str(defn.meta.generatedBy or "").lower() and (
@@ -1327,12 +1377,16 @@ async def resolve_app_definition(
             on_progress=_progress if on_progress else None,
         )
         if llm_def is None:
-            llm_def = await generate_app_definition_with_llm(
-                requirement=requirement,
-                prd=prd,
-                uiux=uiux,
-                plan_json=plan_json,
-            )
+            try:
+                llm_def = await generate_app_definition_with_llm(
+                    requirement=requirement,
+                    prd=prd,
+                    uiux=uiux,
+                    plan_json=plan_json,
+                )
+            except Exception as exc:  # auth/network/provider errors must not abort the build
+                logger.warning("[app_definition] secondary LLM path failed (%s) — using PRD build", exc)
+                llm_def = None
             if llm_def is not None:
                 llm_def.meta.generatedBy = llm_def.meta.generatedBy or "llm"
                 llm_def = finalize_app_definition(

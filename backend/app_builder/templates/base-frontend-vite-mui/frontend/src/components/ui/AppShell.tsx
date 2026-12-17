@@ -4,6 +4,7 @@ import {
   AppBar,
   Box,
   Breadcrumbs,
+  Chip,
   CssBaseline,
   Divider,
   Drawer,
@@ -30,6 +31,10 @@ export interface NavItem {
   path: string;
   icon?: string;
   pageId?: string;
+  /** Sidebar section header (e.g. "AI Agents"); consecutive items share one header. */
+  group?: string;
+  /** Small pill shown at the right of the item (e.g. "Agent 1"). */
+  badge?: string;
 }
 
 export interface BreadcrumbItem {
@@ -97,9 +102,28 @@ export default function AppShell({
       </Toolbar>
       <Divider sx={{ borderColor: brand ? 'rgba(255,255,255,0.12)' : 'divider' }} />
       <List sx={{ flex: 1, py: 1 }}>
-        {navItems.map((item) => {
+        {navItems.map((item, index) => {
           const isActive = navPathMatches(location.pathname, item.path);
+          const prevGroup = index > 0 ? navItems[index - 1].group || '' : '';
+          const showGroupHeader = Boolean(item.group) && item.group !== prevGroup;
           return (
+            <React.Fragment key={item.pageId ?? item.path}>
+              {showGroupHeader ? (
+                <Typography
+                  variant="overline"
+                  sx={{
+                    display: 'block',
+                    px: 3,
+                    pt: 2,
+                    pb: 0.5,
+                    fontWeight: 700,
+                    letterSpacing: '0.08em',
+                    color: brand ? 'rgba(255,255,255,0.6)' : 'text.secondary',
+                  }}
+                >
+                  {item.group}
+                </Typography>
+              ) : null}
             <ListItemButton
               key={item.pageId ?? item.path}
               component={NavLink}
@@ -141,9 +165,27 @@ export default function AppShell({
               )}
               <ListItemText
                 primary={item.label}
-                primaryTypographyProps={{ fontSize: 14, fontWeight: isActive ? 600 : 400 }}
+                primaryTypographyProps={{ fontSize: 14, fontWeight: isActive ? 600 : 400, lineHeight: 1.3 }}
               />
+              {item.badge ? (
+                <Chip
+                  size="small"
+                  label={item.badge}
+                  sx={{
+                    ml: 1,
+                    flexShrink: 0,
+                    height: 20,
+                    fontSize: 11,
+                    fontWeight: 600,
+                    bgcolor: brand ? 'rgba(255,255,255,0.18)' : 'primary.50',
+                    color: brand ? '#fff' : 'primary.main',
+                    border: brand ? 'none' : '1px solid',
+                    borderColor: brand ? 'transparent' : 'primary.light',
+                  }}
+                />
+              ) : null}
             </ListItemButton>
+            </React.Fragment>
           );
         })}
       </List>

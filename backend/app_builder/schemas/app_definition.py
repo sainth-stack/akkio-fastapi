@@ -24,6 +24,7 @@ class AppMeta(BaseModel):
     dataTruth: str = ""
     requirement: str = ""
     uploadedFile: str = ""
+    agents: List[Dict[str, Any]] = Field(default_factory=list)
 
 
 class AppTheme(BaseModel):
@@ -52,6 +53,8 @@ class NavItemDef(BaseModel):
     path: str
     icon: str = "Dashboard"
     pageId: str
+    group: str = ""
+    badge: str = ""
 
 
 class KpiItemDef(BaseModel):
@@ -131,6 +134,8 @@ class PageDef(BaseModel):
     title: str
     subtitle: str = ""
     blocks: List[Dict[str, Any]] = Field(default_factory=list)
+    kind: str = ""
+    agentId: str = ""
 
 
 class AppDefinition(BaseModel):

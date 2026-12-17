@@ -13,6 +13,7 @@ logger = logging.getLogger("app_builder")
 # Never let codegen / build-fix LLM overwrite these — routes come from data.json.
 _JSON_APP_PROTECTED: Tuple[str, ...] = (
     "frontend/src/App.tsx",
+    "frontend/src/components/ui/AppShell.tsx",
     "frontend/src/renderer/",
     "frontend/src/pages/PredictPage.tsx",
     "frontend/src/pages/ObservabilityPage.tsx",

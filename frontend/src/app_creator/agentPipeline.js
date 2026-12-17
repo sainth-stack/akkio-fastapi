@@ -72,8 +72,71 @@ export function sortAgentEntries(entries, { sapDomain = false } = {}) {
     });
 }
 
+export const KPI_AGENT_GROUP = 'kpi_agents';
+
+export function isKpiAgentEntry(info) {
+    return info?.group === KPI_AGENT_GROUP;
+}
+
+/** Extra per-agent fields streamed by the backend (percent, stage, index, display name). */
+function kpiAgentFields(prev, data, { complete = false } = {}) {
+    if (data.group !== KPI_AGENT_GROUP && prev.group !== KPI_AGENT_GROUP) return {};
+    const incoming = typeof data.progress_pct === 'number' ? data.progress_pct : undefined;
+    const base = typeof prev.progress_pct === 'number' ? prev.progress_pct : 0;
+    return {
+        group: KPI_AGENT_GROUP,
+        agent_name: data.agent_name || prev.agent_name,
+        badge: data.badge || prev.badge || (data.agent_index ? `Agent ${data.agent_index}` : undefined),
+        agent_index: data.agent_index ?? prev.agent_index,
+        agent_total: data.agent_total ?? prev.agent_total,
+        stage: data.stage || prev.stage,
+        progress_pct: complete ? 100 : Math.max(base, incoming ?? base),
+    };
+}
+
+/** `agents_planned`: seed one pending card per KPI agent (replaces stale pending ones). */
+export function seedPlannedAgents(accumulator, data) {
+    const list = Array.isArray(data?.agents) ? data.agents : [];
+    if (!list.length) return accumulator;
+    const next = {};
+    Object.entries(accumulator).forEach(([k, v]) => {
+        if (!(isKpiAgentEntry(v) && (v.status || 'pending') === 'pending')) next[k] = v;
+    });
+    list.forEach((a) => {
+        const prev = next[a.agent] || {};
+        next[a.agent] = {
+            progress: [],
+            ...prev,
+            status: prev.status || 'pending',
+            group: KPI_AGENT_GROUP,
+            agent_name: a.agent_name,
+            badge: a.badge,
+            agent_index: a.agent_index,
+            agent_total: a.agent_total,
+            kpi: a.kpi,
+            objective: a.objective,
+            progress_pct: prev.progress_pct || 0,
+            message: prev.message || `Queued — will build from KPI «${a.kpi}».`,
+        };
+    });
+    return next;
+}
+
+export function getKpiAgentEntries(agents) {
+    return Object.entries(agents || {})
+        .filter(([, info]) => isKpiAgentEntry(info))
+        .sort(([, a], [, b]) => (a.agent_index || 0) - (b.agent_index || 0));
+}
+
+export function kpiAgentsOverallPct(entries) {
+    if (!entries.length) return 0;
+    const sum = entries.reduce((acc, [, info]) => acc + (info.status === 'complete' ? 100 : info.progress_pct || 0), 0);
+    return Math.round(sum / entries.length);
+}
+
 /** Merge WebSocket / planning stream events into agents state map. */
 export function mergeAgentEvent(accumulator, data) {
+    if (data?.event === 'agents_planned') return seedPlannedAgents(accumulator, data);
     if (!data?.agent) return accumulator;
     const agent = data.agent;
     const prev = accumulator[agent] || { progress: [] };
@@ -86,6 +149,7 @@ export function mergeAgentEvent(accumulator, data) {
                 ...prev,
                 status: 'running',
                 message: data.message,
+                ...kpiAgentFields(prev, data),
                 progress: [
                     ...(prev.progress || []),
                     { type: 'start', text: data.message, timestamp: ts },
@@ -100,8 +164,9 @@ export function mergeAgentEvent(accumulator, data) {
             ...accumulator,
             [agent]: {
                 ...prev,
-                status: prev.status || 'running',
+                status: prev.status === 'pending' || !prev.status ? 'running' : prev.status,
                 message: data.message,
+                ...kpiAgentFields(prev, data),
                 progress: [
                     ...(prev.progress || []),
                     { type: 'progress', text: data.message, timestamp: ts },
@@ -119,6 +184,7 @@ export function mergeAgentEvent(accumulator, data) {
                 status: 'complete',
                 message: data.message,
                 data: data.data,
+                ...kpiAgentFields(prev, data, { complete: true }),
                 progress: [
                     ...(prev.progress || []),
                     { type: 'complete', text: data.message, timestamp: ts },
@@ -135,6 +201,7 @@ export function mergeAgentEvent(accumulator, data) {
                 ...prev,
                 status: 'error',
                 message: data.message || data.error,
+                ...kpiAgentFields(prev, data),
                 progress: [
                     ...(prev.progress || []),
                     { type: 'error', text: data.message || data.error, timestamp: ts },

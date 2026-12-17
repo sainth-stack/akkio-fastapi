@@ -219,6 +219,9 @@ def generate_json_app_files(
         )
         dumped = definition.model_dump(mode="json")
 
+    from app_builder.services.kpi_agents import apply_kpi_agents
+
+    dumped = apply_kpi_agents(dumped, requirement=requirement or "", prd=prd_text or "")
     definition = AppDefinition.model_validate(
         definition_with_synced_mock(uniquify_block_data_keys(dumped))
     )
@@ -359,6 +362,16 @@ async def run_json_app_codegen(
         )
         await run_styling_phase(emit, plan_json=merged_plan, app_name=display_name)
 
+    if not is_sap:
+        try:
+            from app_builder.services.kpi_agents import derive_agent_specs, planned_event
+
+            early_specs = derive_agent_specs(None, requirement=requirement, prd=prd_text)
+            if early_specs:
+                await emit(planned_event(early_specs))
+        except Exception as exc:  # never block the build on the early preview
+            logger.warning("[json_app] early agents preview skipped: %s", exc)
+
     agent_def = "sap_data_definition_agent" if is_sap else "app_definition_agent"
 
     async def _on_def_progress(msg: str) -> None:
@@ -432,6 +445,26 @@ async def run_json_app_codegen(
             )
         except Exception as exc:
             logger.warning("[json_app] uploaded RAG document was not applied: %s", exc)
+
+    if not is_sap:
+        try:
+            from app_builder.services.kpi_agents import run_kpi_agents_phase
+            from app_builder.services.operational_metrics_compute import (
+                definition_with_synced_mock,
+                uniquify_block_data_keys,
+            )
+
+            with_agents = await run_kpi_agents_phase(
+                definition.model_dump(mode="json"),
+                emit,
+                requirement=requirement,
+                prd=prd_text or "",
+            )
+            definition = AppDefinition.model_validate(
+                definition_with_synced_mock(uniquify_block_data_keys(with_agents))
+            )
+        except Exception as exc:
+            logger.warning("[json_app] KPI agents phase skipped: %s", exc, exc_info=True)
 
     await emit({
         "event": "app_definition_json",

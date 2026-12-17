@@ -38,6 +38,8 @@ function AppShellLayout() {
       path: n.path,
       icon: n.icon,
       pageId: n.pageId,
+      group: n.group,
+      badge: n.badge,
     }));
   }, [definition]);
 

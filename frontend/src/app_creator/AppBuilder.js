@@ -150,10 +150,10 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
     const agentsAccumulatorRef = useRef({}); // mirror of agents state for reliable save
 
     const pushAgentEvent = useCallback((data, options = {}) => {
-        if (!['agent_start', 'agent_complete', 'agent_progress', 'agent_error'].includes(data?.event)) {
+        if (!['agent_start', 'agent_complete', 'agent_progress', 'agent_error', 'agents_planned'].includes(data?.event)) {
             return;
         }
-        if (!data?.agent) return;
+        if (data.event !== 'agents_planned' && !data?.agent) return;
         const next = mergeAgentEvent(agentsAccumulatorRef.current, data);
         agentsAccumulatorRef.current = next;
         setAgents(next);
@@ -1617,7 +1617,7 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
                     if (data.event === 'agent_start') {
                         pushAgentEvent(data, { focusAgentsTab: true });
                         if (data.agent) {
-                            appendAi(`\n▶ ${formatPipelineAgentName(data.agent)}: ${data.message}\n`);
+                            appendAi(`\n▶ ${data.agent_name || formatPipelineAgentName(data.agent)}: ${data.message}\n`);
                         }
                     }
 
@@ -1647,16 +1647,26 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
                         return null;
                     };
 
+                    if (data.event === 'agents_planned') {
+                        pushAgentEvent(data, { focusAgentsTab: false });
+                        const names = (data.agents || []).map((a) => a.agent_name).join(', ');
+                        appendAi(`\nKPI agents planned (${(data.agents || []).length}): ${names}\n`);
+                    }
+
                     if (data.event === 'agent_progress') {
                         pushAgentEvent(data, { focusAgentsTab: false });
-                        appendVerifyAgentProgress(data.agent, data.message);
-                        appendAi(`  ${data.message}\n`);
+                        if (data.group === 'kpi_agents') {
+                            appendAi(`  [${data.agent_name} · ${data.progress_pct}%] ${data.message}\n`);
+                        } else {
+                            appendVerifyAgentProgress(data.agent, data.message);
+                            appendAi(`  ${data.message}\n`);
+                        }
                     }
 
                     if (data.event === 'agent_complete') {
                         pushAgentEvent(data, { focusAgentsTab: false });
                         if (data.agent) {
-                            appendAi(`\n✓ ${formatPipelineAgentName(data.agent)}: ${data.message}\n`);
+                            appendAi(`\n✓ ${data.agent_name || formatPipelineAgentName(data.agent)}: ${data.message}\n`);
                         }
                     }
 

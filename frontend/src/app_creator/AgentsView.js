@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { getFriendlyError } from './utils/errorMessages';
-import { formatPipelineAgentName, sortAgentEntries } from './agentPipeline';
+import { formatPipelineAgentName, sortAgentEntries, isKpiAgentEntry } from './agentPipeline';
+import KpiAgentsPanel from './KpiAgentsPanel';
 
 const AgentsView = ({
     agents,
@@ -9,10 +10,12 @@ const AgentsView = ({
     selectedDomain,
 }) => {
     const sapDomain = selectedDomain === 'sap';
-    const entries = sortAgentEntries(Object.entries(agents || {}), { sapDomain });
+    const allEntries = Object.entries(agents || {});
+    const hasKpiAgents = allEntries.some(([, info]) => isKpiAgentEntry(info));
+    const entries = sortAgentEntries(allEntries.filter(([, info]) => !isKpiAgentEntry(info)), { sapDomain });
     const [showDetails, setShowDetails] = useState({});
 
-    if (!entries.length) {
+    if (!entries.length && !hasKpiAgents) {
         return (
             <div style={{ padding: 40, color: '#666', textAlign: 'center' }}>
                 <h3>Production agent pipeline</h3>
@@ -126,7 +129,7 @@ const AgentsView = ({
                 <div>
                     <h2 style={{ margin: 0, color: '#333', fontSize: '20px' }}>Production build pipeline</h2>
                     <p style={{ margin: '8px 0 0 0', color: '#666', fontSize: '14px' }}>
-                        Planner → Styling → App Definition → Coding → Integration → Validator
+                        Planner → Styling → App Definition → KPI Agents (parallel) → Coding → Integration → Validator
                     </p>
                 </div>
                 {onRegenerate && (
@@ -156,6 +159,7 @@ const AgentsView = ({
                 overflowY: 'auto',
                 padding: '24px'
             }}>
+                <KpiAgentsPanel agents={agents} />
                 <div className="agents-timeline" style={{ position: 'relative', maxWidth: '900px', margin: '0 auto' }}>
                     {entries.map(([name, info], index) => {
                         const status = info?.status || 'pending';
@@ -446,7 +450,7 @@ const AgentsView = ({
                     })}
                 </div>
 
-                {entries.every(([_, info]) => info?.status === 'complete') && (
+                {entries.length > 0 && allEntries.every(([_, info]) => info?.status === 'complete') && (
                     <div style={{
                         maxWidth: '900px',
                         margin: '24px auto 0 auto',

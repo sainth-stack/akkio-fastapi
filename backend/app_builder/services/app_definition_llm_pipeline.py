@@ -1,10 +1,11 @@
 """End-to-end LLM AppDefinition: shell → per-page blocks → per-page data."""
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
-from typing import Any, Awaitable, Callable, Dict, List, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 from app_builder.schemas.app_definition import AppDefinition, AppMeta, AppTheme, NavItemDef, PageDef
 from app_builder.schemas.app_definition_llm import AppShellPlan, PageBlocksPlan, PageDataPlan
@@ -278,13 +279,43 @@ Suggested screens:
     navigation = [
         NavItemDef(label=n.label, path=n.path, icon=n.icon, pageId=n.pageId) for n in shell.navigation
     ]
+    # The shell LLM sometimes reuses one page id for two screens (e.g. Analytics tagged "dashboard").
+    # Give repeats their own id (from the title) so no requested screen is lost.
+    _seen_pid: Dict[str, int] = {}
+    _first_title: Dict[str, str] = {}
+    _drop_outlines: List[Any] = []
+    for outline in list(shell.pages):
+        pid = str(outline.id)
+        _seen_pid[pid] = _seen_pid.get(pid, 0) + 1
+        if _seen_pid[pid] == 1:
+            _first_title[pid] = str(outline.title or "").strip().lower()
+            continue
+        if str(outline.title or "").strip().lower() == _first_title.get(pid):
+            _drop_outlines.append(outline)  # exact repeat of the same screen
+            continue
+        new_id = re.sub(r"[^a-z0-9]+", "_", str(outline.title or "").lower()).strip("_") or f"{pid}_{_seen_pid[pid]}"
+        existing = {str(o.id) for o in shell.pages}
+        while new_id in existing:
+            new_id = f"{new_id}_{_seen_pid[pid]}"
+        for nav in navigation:
+            if nav.pageId == pid and nav.label.strip().lower() == str(outline.title or "").strip().lower():
+                nav.pageId = new_id
+                nav.path = nav.path if nav.path and nav.path != "/" else f"/{new_id}"
+                break
+        outline.id = new_id
+    if _drop_outlines:
+        shell.pages = [o for o in shell.pages if not any(o is d for d in _drop_outlines)]
+        _nav_seen: set = set()
+        navigation = [n for n in navigation if not (n.pageId in _nav_seen or _nav_seen.add(n.pageId))]
 
     dashboard_page_id = resolve_dashboard_page_id(
         [(o.id, o.title) for o in shell.pages],
         [n.pageId for n in shell.navigation],
     )
 
-    for i, outline in enumerate(shell.pages):
+    _page_sem = asyncio.Semaphore(4)
+    async def _build_page(i: int, outline: Any) -> Tuple[PageDef, Dict[str, Any]]:
+        page_mock: Dict[str, Any] = {}
         if on_progress:
             await on_progress(f"LLM phase 2/3: blocks for «{outline.title}» ({i + 1}/{len(shell.pages)})…")
 
@@ -514,8 +545,8 @@ Rules:
                     if data_plan is None:
                         raise GeneratedDataValidationError(f"No valid data returned for {outline.id}")
                     validate_page_data(blocks_plan.blocks, data_plan.data, outline.id)
-                    if set(mock).intersection(data_plan.data):
-                        raise GeneratedDataValidationError(f"Dataset keys reused across pages: {set(mock).intersection(data_plan.data)}")
+                    if set(page_mock).intersection(data_plan.data):
+                        raise GeneratedDataValidationError(f"Dataset keys reused across pages: {set(page_mock).intersection(data_plan.data)}")
                 except GeneratedDataValidationError as exc:
                     data_error = str(exc)
                     if data_attempt == 2:
@@ -523,26 +554,48 @@ Rules:
                             "[app_definition_llm] data LLM exhausted for %s — block-driven synthesis",
                             outline.id,
                         )
-                        mock.update(
+                        page_mock.update(
                             _synthesize_page_mock(
                                 blocks_plan.blocks,
                                 page_id=outline.id,
-                                existing_mock=mock,
+                                existing_mock=page_mock,
                             )
                         )
                         break
                 else:
-                    mock.update(data_plan.data)
+                    page_mock.update(data_plan.data)
                     break
 
-        pages.append(
+        return (
             PageDef(
                 id=outline.id,
                 title=outline.title,
                 subtitle=outline.subtitle,
                 blocks=blocks_plan.blocks,
             )
-        )
+        ), page_mock
+
+    async def _guarded_page(i: int, outline: Any) -> Tuple[PageDef, Dict[str, Any]]:
+        async with _page_sem:
+            return await _build_page(i, outline)
+
+    if on_progress:
+        await on_progress(f"Building {len(shell.pages)} pages in parallel (blocks + data)…")
+    results = await asyncio.gather(
+        *[_guarded_page(i, o) for i, o in enumerate(shell.pages)],
+    )
+    for page_def, page_mock in results:
+        clash = set(mock).intersection(page_mock)
+        if clash:
+            for block in page_def.blocks:
+                dk = str(block.get("dataKey") or "") if isinstance(block, dict) else ""
+                if dk in clash:
+                    alias = f"{dk}_{page_def.id}"
+                    block["dataKey"] = alias
+                    page_mock[alias] = page_mock.pop(dk)
+            page_mock = {k: v for k, v in page_mock.items() if k not in mock}
+        mock.update(page_mock)
+        pages.append(page_def)
 
     if not pages:
         return None
