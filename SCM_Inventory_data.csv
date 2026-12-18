@@ -1,0 +1,41 @@
+record_id,sku,item_name,category,warehouse,month,quantity_on_hand,reorder_point,unit_cost_inr,inventory_value_inr,days_of_cover,days_since_last_movement,slow_moving,shortage_risk
+INV-0001,SKU-1001,Hydraulic Pump,Mechanical,Chennai WH,2025-01,593,479,1800,1067400,17.4,150,Yes,Medium
+INV-0002,SKU-1001,Hydraulic Pump,Mechanical,Gurugram WH,2025-02,895,380,1800,1611000,52.6,12,No,Low
+INV-0003,SKU-1001,Hydraulic Pump,Mechanical,Gurugram WH,2025-03,507,402,1800,912600,31.7,7,No,Medium
+INV-0004,SKU-1001,Hydraulic Pump,Mechanical,Chennai WH,2025-04,330,152,1800,594000,33.0,3,No,Low
+INV-0005,SKU-1002,Steel Bearing 6204,Mechanical,Gurugram WH,2025-01,425,311,240,102000,28.3,3,No,Low
+INV-0006,SKU-1002,Steel Bearing 6204,Mechanical,Gurugram WH,2025-02,84,110,240,20160,12.0,25,No,High
+INV-0007,SKU-1002,Steel Bearing 6204,Mechanical,Pune WH,2025-03,634,95,240,152160,18.6,75,No,Low
+INV-0008,SKU-1002,Steel Bearing 6204,Mechanical,Chennai WH,2025-04,625,180,240,150000,16.4,25,No,Low
+INV-0009,SKU-1003,Control Relay 24V,Electrical,Gurugram WH,2025-01,321,335,420,134820,64.2,7,No,Medium
+INV-0010,SKU-1003,Control Relay 24V,Electrical,Chennai WH,2025-02,690,222,420,289800,22.3,7,No,Low
+INV-0011,SKU-1003,Control Relay 24V,Electrical,Gurugram WH,2025-03,280,241,420,117600,14.7,48,No,Medium
+INV-0012,SKU-1003,Control Relay 24V,Electrical,Pune WH,2025-04,91,368,420,38220,8.3,110,Yes,High
+INV-0013,SKU-1004,Copper Wire 2.5mm,Electrical,Pune WH,2025-01,886,228,95,84170,30.6,7,No,Low
+INV-0014,SKU-1004,Copper Wire 2.5mm,Electrical,Pune WH,2025-02,887,430,95,84265,177.4,25,No,Low
+INV-0015,SKU-1004,Copper Wire 2.5mm,Electrical,Pune WH,2025-03,73,320,95,6935,2.5,110,Yes,High
+INV-0016,SKU-1004,Copper Wire 2.5mm,Electrical,Chennai WH,2025-04,94,369,95,8930,5.5,48,No,High
+INV-0017,SKU-1005,Packaging Carton L,Packaging,Chennai WH,2025-01,109,239,38,4142,4.2,3,No,High
+INV-0018,SKU-1005,Packaging Carton L,Packaging,Chennai WH,2025-02,796,140,38,30248,61.2,25,No,Low
+INV-0019,SKU-1005,Packaging Carton L,Packaging,Gurugram WH,2025-03,123,85,38,4674,15.4,150,Yes,Low
+INV-0020,SKU-1005,Packaging Carton L,Packaging,Chennai WH,2025-04,201,429,38,7638,5.0,25,No,High
+INV-0021,SKU-1006,Hex Bolt M10,Fasteners,Chennai WH,2025-01,541,177,6,3246,41.6,110,Yes,Low
+INV-0022,SKU-1006,Hex Bolt M10,Fasteners,Gurugram WH,2025-02,412,139,6,2472,13.7,110,Yes,Low
+INV-0023,SKU-1006,Hex Bolt M10,Fasteners,Pune WH,2025-03,20,218,6,120,0.8,3,No,High
+INV-0024,SKU-1006,Hex Bolt M10,Fasteners,Pune WH,2025-04,211,281,6,1266,19.2,3,No,High
+INV-0025,SKU-1007,Lubricant 20L,Consumables,Pune WH,2025-01,238,306,2100,499800,11.3,3,No,High
+INV-0026,SKU-1007,Lubricant 20L,Consumables,Gurugram WH,2025-02,356,231,2100,747600,12.3,7,No,Low
+INV-0027,SKU-1007,Lubricant 20L,Consumables,Pune WH,2025-03,112,186,2100,235200,5.6,3,No,High
+INV-0028,SKU-1007,Lubricant 20L,Consumables,Gurugram WH,2025-04,397,270,2100,833700,11.7,12,No,Low
+INV-0029,SKU-1008,Safety Gloves,Consumables,Gurugram WH,2025-01,515,374,75,38625,39.6,110,Yes,Low
+INV-0030,SKU-1008,Safety Gloves,Consumables,Pune WH,2025-02,662,158,75,49650,27.6,25,No,Low
+INV-0031,SKU-1008,Safety Gloves,Consumables,Gurugram WH,2025-03,275,451,75,20625,16.2,12,No,High
+INV-0032,SKU-1008,Safety Gloves,Consumables,Gurugram WH,2025-04,664,363,75,49800,39.1,110,Yes,Low
+INV-0033,SKU-1009,PVC Granules 25kg,Raw Material,Chennai WH,2025-01,638,120,1450,925100,20.6,3,No,Low
+INV-0034,SKU-1009,PVC Granules 25kg,Raw Material,Pune WH,2025-02,131,99,1450,189950,3.5,48,No,Low
+INV-0035,SKU-1009,PVC Granules 25kg,Raw Material,Pune WH,2025-03,777,440,1450,1126650,25.9,48,No,Low
+INV-0036,SKU-1009,PVC Granules 25kg,Raw Material,Chennai WH,2025-04,863,385,1450,1251350,24.0,48,No,Low
+INV-0037,SKU-1010,Steel Sheet 2mm,Raw Material,Gurugram WH,2025-01,199,448,3200,636800,22.1,12,No,High
+INV-0038,SKU-1010,Steel Sheet 2mm,Raw Material,Pune WH,2025-02,510,366,3200,1632000,56.7,48,No,Low
+INV-0039,SKU-1010,Steel Sheet 2mm,Raw Material,Pune WH,2025-03,228,463,3200,729600,38.0,7,No,High
+INV-0040,SKU-1010,Steel Sheet 2mm,Raw Material,Chennai WH,2025-04,441,308,3200,1411200,22.1,3,No,Low

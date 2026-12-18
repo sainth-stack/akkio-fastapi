@@ -402,7 +402,8 @@ def _compute_kpi_value(label: str, value_key: str, rows: List[Dict[str, Any]]) -
         nums = [v for v in vals if v is not None]
         if nums:
             return _fmt_pct(sum(nums) / len(nums)) if "pct" in field or "rate" in field else f"{sum(nums) / len(nums):,.1f}"
-        return "—"
+        # LLM-invented key (e.g. avg_on_time_delivery_pct) with no such column: fall through to
+        # label-based column matching below instead of showing "—".
 
     if value_key == "high_risk_count" or ("high" in lab and "risk" in lab):
         high = 0
@@ -461,6 +462,8 @@ def _compute_kpi_value(label: str, value_key: str, rows: List[Dict[str, Any]]) -
                 total = sum(nums)
                 if "inr_lakh" in field:
                     return f"₹{total:,.0f} L"
+                if "inr" in field.lower():
+                    return _fmt_money_total(total, field)
                 return _fmt_count(total) if abs(total - round(total)) < 1e-9 else f"{total:,.1f}"
 
     if re.search(r"\b(total|count|number of)\b", lab):

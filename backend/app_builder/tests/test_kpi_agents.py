@@ -8,6 +8,11 @@ import unittest
 os.environ.setdefault("KPI_AGENT_STAGE_DELAY", "0")
 
 from app_builder.services.kpi_agents import (
+    INTENT_AVERAGE,
+    INTENT_COUNT,
+    INTENT_MONEY,
+    INTENT_RATE,
+    _kpi_intent,
     agent_name_for_kpi,
     apply_kpi_agents,
     derive_agent_specs,
@@ -165,6 +170,121 @@ class KpiAgentApplyTests(unittest.TestCase):
         specs = derive_agent_specs(None, labels=labels)
         self.assertEqual(len(specs), 6)
         self.assertEqual(len({s["id"] for s in specs}), 6)
+
+
+class KpiAgentIntentTests(unittest.TestCase):
+    def test_intent_classification(self):
+        self.assertEqual(_kpi_intent("Total Vendor Spend", "total_spend", "spend_inr"), INTENT_MONEY)
+        self.assertEqual(_kpi_intent("On-Time Delivery Rate", "otd", "on_time_delivery_pct"), INTENT_RATE)
+        self.assertEqual(_kpi_intent("Items Below Reorder Point", "below", "reorder_point"), INTENT_COUNT)
+        self.assertEqual(_kpi_intent("Average Days of Cover", "cover", "days_of_cover"), INTENT_AVERAGE)
+        self.assertEqual(_kpi_intent("Stockout Incidents", "stockouts", "stockout_incidents"), INTENT_MONEY)
+
+    def test_useful_cards_and_canonical_nav(self):
+        """Money/rate/count agents get complementary cards; Predict stays above Observability."""
+        defn = {
+            "meta": {"appName": "Vendors", "domain": "manufacturing", "capabilities": []},
+            "navigation": [
+                {"label": "Dashboard", "path": "/", "pageId": "dashboard"},
+                {"label": "Observability", "path": "/observability", "pageId": "observability"},
+                {"label": "Analytics", "path": "/analytics", "pageId": "analytics"},
+                {"label": "Predict", "path": "/predict", "pageId": "predict"},
+            ],
+            "pages": [
+                {
+                    "id": "dashboard",
+                    "title": "Dashboard",
+                    "blocks": [
+                        {
+                            "type": "kpiRow",
+                            "dataKey": "kpis_dashboard",
+                            "items": [
+                                {"label": "Total Vendor Spend", "valueKey": "total_spend"},
+                                {"label": "On-Time Delivery Rate", "valueKey": "otd"},
+                                {"label": "Items Below Reorder Point", "valueKey": "below"},
+                            ],
+                        }
+                    ],
+                },
+                {"id": "analytics", "title": "Analytics", "blocks": []},
+                {"id": "predict", "title": "Predict", "blocks": []},
+                {"id": "observability", "title": "Observability", "blocks": []},
+            ],
+            "data": {
+                "kpis_dashboard": {"total_spend": "₹10L", "otd": "92%", "below": "3"},
+                "source_operational_events": [
+                    {
+                        "vendor_name": "Apex",
+                        "plant": "Pune",
+                        "category": "Raw",
+                        "month": "2025-01",
+                        "spend_inr": 500000,
+                        "on_time_delivery_pct": 96,
+                        "quantity_on_hand": 10,
+                        "reorder_point": 50,
+                        "risk_level": "Low",
+                    },
+                    {
+                        "vendor_name": "Prime",
+                        "plant": "Chennai",
+                        "category": "Mech",
+                        "month": "2025-01",
+                        "spend_inr": 300000,
+                        "on_time_delivery_pct": 88,
+                        "quantity_on_hand": 20,
+                        "reorder_point": 40,
+                        "risk_level": "High",
+                    },
+                    {
+                        "vendor_name": "Metro",
+                        "plant": "Pune",
+                        "category": "Raw",
+                        "month": "2025-02",
+                        "spend_inr": 200000,
+                        "on_time_delivery_pct": 94,
+                        "quantity_on_hand": 80,
+                        "reorder_point": 30,
+                        "risk_level": "Low",
+                    },
+                    {
+                        "vendor_name": "Apex",
+                        "plant": "Chennai",
+                        "category": "Mech",
+                        "month": "2025-02",
+                        "spend_inr": 400000,
+                        "on_time_delivery_pct": 90,
+                        "quantity_on_hand": 5,
+                        "reorder_point": 60,
+                        "risk_level": "High",
+                    },
+                ],
+            },
+        }
+        out = apply_kpi_agents(defn)
+        ids = [n["pageId"] for n in out["navigation"]]
+        self.assertEqual(ids[:3], ["dashboard", "analytics", "predict"])
+        self.assertTrue(ids[3].startswith("agent_"))
+        self.assertEqual(ids[-1], "observability")
+        self.assertLess(ids.index("predict"), ids.index("observability"))
+
+        agents = {a["name"]: a for a in out["meta"]["agents"]}
+        spend = next(a for a in out["meta"]["agents"] if "Spend" in a["name"])
+        self.assertEqual(spend["intent"], INTENT_MONEY)
+        self.assertTrue(any("Top" in c for c in spend["cards"]))
+        self.assertFalse(any(c.startswith("Avg ") for c in spend["cards"]))
+
+        otd = next(a for a in out["meta"]["agents"] if "On-Time" in a["name"] or "Delivery" in a["name"])
+        self.assertEqual(otd["intent"], INTENT_RATE)
+        self.assertTrue(any("Best" in c or "Worst" in c for c in otd["cards"]))
+
+        below = next(a for a in out["meta"]["agents"] if "Reorder" in a["name"] or "Below" in a["name"])
+        self.assertEqual(below["intent"], INTENT_COUNT)
+        self.assertIn("% of Records", below["cards"])
+        # charts count matching rows, not sum of reorder_point
+        page = next(p for p in out["pages"] if p["id"] == below["pageId"])
+        bar = next(b for b in page["blocks"] if b["type"] == "barChart")
+        series = out["data"][bar["dataKey"]]
+        self.assertEqual(sum(r["value"] for r in series), 3.0)
 
 
 class KpiAgentStreamingTests(unittest.TestCase):

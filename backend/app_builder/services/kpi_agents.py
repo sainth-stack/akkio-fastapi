@@ -557,6 +557,183 @@ def _agg_mode(field: str, label: str) -> str:
     return "mean" if _RATE_FIELD.search(blob) else "sum"
 
 
+# KPI intent → useful cards + charts (instead of generic Avg/Peak for every agent)
+INTENT_MONEY = "money"
+INTENT_RATE = "rate"
+INTENT_COUNT = "count"
+INTENT_AVERAGE = "average"
+
+_ENTITY_DIM = re.compile(
+    r"plant|warehouse|vendor_name|supplier_name|carrier|hub|region|department|team|"
+    r"location|site|store|branch|city|origin|destination|customer(?!_name)",
+    re.I,
+)
+# Prefer aggregate entities over raw name columns when both exist
+_NAME_DIM = re.compile(r"(^|_)name$|item_name|product_name|customer_name|vendor_name", re.I)
+_SHARE_DIM = re.compile(
+    r"category|segment|status|priority|type|risk|class|grade|channel|product_line|sku_group",
+    re.I,
+)
+_FLAG_DIM = re.compile(r"flag|yes_?no|boolean|is_|has_|_yn$", re.I)
+_CONDITION_KPI = re.compile(
+    r"\b(below|under|over|above|short(?:age)?|high.?risk|open|at.?risk|delayed|late|"
+    r"breach(?:es|ed)?|stockout|slow.?mov|out.?of.?stock)\b",
+    re.I,
+)
+
+
+def _kpi_intent(label: str, value_key: str, measure: str) -> str:
+    blob = f"{label} {value_key} {measure}".lower()
+    # Condition / entity counts only — not summable incident totals like "Stockout Incidents"
+    if re.search(
+        r"\b(items? below|below reorder|under reorder|high[- ]risk (?:vendors?|suppliers?|skus?)|"
+        r"number of|count of|open (?:tickets?|orders?|cases?)|slow[- ]mov(?:ing)?(?: items?)?|"
+        r"at[- ]risk orders?)\b",
+        blob,
+    ) and not re.search(r"\b(rate|pct|percent|%|average|avg|mean)\b", blob):
+        return INTENT_COUNT
+    if re.search(r"\b(rate|pct|percent|%|ratio|yield|oee)\b", blob) or (
+        measure and re.search(r"pct|percent|rate", measure, re.I)
+    ):
+        return INTENT_RATE
+    if re.search(r"\b(avg|average|mean|aging|days of|lead time|delay|cover|mttr|mtbf)\b", blob) or (
+        measure and _RATE_FIELD.search(measure) and not re.search(r"spend|value|amount|revenue|cost(?!_per)", measure, re.I)
+    ):
+        if not re.search(r"\b(total|sum|spend|value|revenue|freight|order value|incidents?)\b", blob):
+            return INTENT_AVERAGE
+    if re.search(r"\b(spend|value|revenue|sales|amount|cost|freight|inventory value|incidents?)\b", blob) or (
+        measure and re.search(r"spend|value|amount|revenue|cost|freight|inr|usd|incident", measure, re.I)
+    ):
+        return INTENT_MONEY
+    if measure and _RATE_FIELD.search(measure):
+        return INTENT_AVERAGE
+    return INTENT_MONEY if measure else INTENT_COUNT
+
+
+def _condition_mask(label: str, rows: List[Dict[str, Any]]) -> List[bool]:
+    """Row-level True when the KPI is a condition count (below reorder, high risk, open, …)."""
+    lab = (label or "").lower()
+    if not rows:
+        return []
+    fields = list(rows[0].keys())
+
+    def col(*names: str) -> str:
+        for n in names:
+            for f in fields:
+                if f.lower() == n or n in f.lower():
+                    return f
+        return ""
+
+    if re.search(r"below|under|reorder|short", lab):
+        on_hand = col("quantity_on_hand", "on_hand", "qty", "stock_qty")
+        reorder = col("reorder_point", "min_stock", "reorder")
+        if on_hand and reorder:
+            return [
+                (_num(r.get(on_hand)) or 0) < (_num(r.get(reorder)) or 0)
+                for r in rows
+            ]
+    if re.search(r"high.?risk", lab):
+        risk = col("risk_level", "risk", "delay_risk", "shortage_risk")
+        if risk:
+            return ["high" in str(r.get(risk) or "").lower() for r in rows]
+    if re.search(r"\bopen\b", lab):
+        status = col("status", "ticket_status", "order_status")
+        if status:
+            return [
+                str(r.get(status) or "").lower() in ("open", "in progress", "pending", "new", "active")
+                for r in rows
+            ]
+    if re.search(r"slow.?mov", lab):
+        slow = col("slow_moving")
+        if slow:
+            return [str(r.get(slow) or "").lower() in ("yes", "true", "1", "y") for r in rows]
+        days = col("days_since_last_movement", "days_idle")
+        if days:
+            return [(_num(r.get(days)) or 0) > 90 for r in rows]
+    if re.search(r"stockout", lab):
+        so = col("stockout_incidents", "stockouts")
+        if so:
+            return [(_num(r.get(so)) or 0) > 0 for r in rows]
+    if re.search(r"delay|late|at.?risk", lab) and not re.search(r"average|avg|mean|rate", lab):
+        risk = col("delay_risk")
+        if risk:
+            return ["high" in str(r.get(risk) or "").lower() for r in rows]
+    return [True] * len(rows)  # fallback: all rows (caller still uses count)
+
+
+def _dim_cardinality(rows: List[Dict[str, Any]], dim: str) -> int:
+    return len({str(r.get(dim) or "").strip() for r in rows if r.get(dim) not in (None, "")})
+
+
+def _score_dimension(dim: str, rows: List[Dict[str, Any]], *, prefer: str) -> float:
+    """Higher = better. prefer is 'entity' (bar) or 'share' (donut)."""
+    if not dim or _FLAG_DIM.search(dim):
+        return -100.0
+    n = _dim_cardinality(rows, dim)
+    if n < 2:
+        return -50.0
+    score = 0.0
+    if prefer == "entity":
+        if _ENTITY_DIM.search(dim):
+            score += 40
+        if _SHARE_DIM.search(dim):
+            score += 10
+        # prefer 3–12 buckets for bars
+        if 3 <= n <= 12:
+            score += 25
+        elif n <= 20:
+            score += 10
+        else:
+            score -= 20
+    else:  # share / donut
+        if _SHARE_DIM.search(dim):
+            score += 40
+        if _ENTITY_DIM.search(dim):
+            score += 8
+        if 3 <= n <= 8:
+            score += 25
+        elif n == 2:
+            # binary dims only if not Yes/No-ish values
+            vals = {str(r.get(dim) or "").strip().lower() for r in rows[:80]}
+            if vals <= {"yes", "no", "y", "n", "true", "false", "0", "1"}:
+                score -= 40
+            else:
+                score += 5
+        elif n > 12:
+            score -= 30
+    # high-cardinality name fields are terrible donuts / noisy bars
+    if re.search(r"name|sku|item|product(?!_line)|description", dim, re.I) and n > 8:
+        score -= 35
+    if _NAME_DIM.search(dim) and prefer == "entity":
+        score -= 8  # prefer plant/region/hub over raw names when scores are close
+    return score
+
+
+def _pick_dimensions(
+    rows: List[Dict[str, Any]], cats: List[str], *, order: int = 1
+) -> Tuple[str, str]:
+    """Return (entity_dim for bar, share_dim for donut)."""
+    if not cats:
+        return "", ""
+    entity_ranked = sorted(cats, key=lambda c: -_score_dimension(c, rows, prefer="entity"))
+    share_ranked = sorted(cats, key=lambda c: -_score_dimension(c, rows, prefer="share"))
+    # When the top two entity scores are close, rotate so agents don't all use the same bar dim
+    if len(entity_ranked) > 1 and order > 1:
+        s0 = _score_dimension(entity_ranked[0], rows, prefer="entity")
+        s1 = _score_dimension(entity_ranked[1], rows, prefer="entity")
+        if s0 - s1 <= 8:
+            entity_ranked = entity_ranked[1:] + entity_ranked[:1]
+    dim1 = entity_ranked[0] if entity_ranked and _score_dimension(entity_ranked[0], rows, prefer="entity") > -20 else ""
+    dim2 = ""
+    for c in share_ranked:
+        if c != dim1 and _score_dimension(c, rows, prefer="share") > -20:
+            dim2 = c
+            break
+    if not dim2 and len(cats) > 1:
+        dim2 = next((c for c in cats if c != dim1), "")
+    return dim1, dim2
+
+
 def _group(
     rows: List[Dict[str, Any]], dim: str, measure: str, mode: str, *, limit: int = 10
 ) -> List[Dict[str, Any]]:
@@ -578,6 +755,31 @@ def _group(
         items.append({"name": k, "value": round(val, 2)})
     items.sort(key=lambda it: -it["value"])
     return items[:limit]
+
+
+def _group_count(rows: List[Dict[str, Any]], dim: str, mask: List[bool], *, limit: int = 10) -> List[Dict[str, Any]]:
+    counts: Dict[str, int] = defaultdict(int)
+    for r, ok in zip(rows, mask):
+        if not ok:
+            continue
+        key = str(r.get(dim) if r.get(dim) not in (None, "") else "Unknown").strip()
+        counts[key] += 1
+    items = [{"name": k, "value": float(v)} for k, v in counts.items() if v > 0]
+    items.sort(key=lambda it: -it["value"])
+    return items[:limit]
+
+
+def _trend_count(rows: List[Dict[str, Any]], time_field: str, mask: List[bool]) -> List[Dict[str, Any]]:
+    counts: Dict[str, int] = defaultdict(int)
+    labels: Dict[str, str] = {}
+    for r, ok in zip(rows, mask):
+        if not ok or r.get(time_field) in (None, ""):
+            continue
+        sk, lab = _time_bucket(r.get(time_field))
+        counts[sk] += 1
+        labels[sk] = lab
+    out = [{"period": labels[sk], "value": float(counts[sk])} for sk in sorted(counts)]
+    return out[-24:] if len(out) >= 2 else out
 
 
 def _time_bucket(raw: Any) -> Tuple[str, str]:
@@ -636,6 +838,8 @@ class AgentBuild:
         self.roles = roles
         self.measure = ""
         self.mode = "sum"
+        self.intent = INTENT_MONEY
+        self.mask: List[bool] = []
         self.dim1 = ""
         self.dim2 = ""
         self.time = ""
@@ -650,69 +854,161 @@ class AgentBuild:
         kpi = self.spec["kpi"]
         if self.rows:
             self.measure = _pick_measure(kpi["label"], kpi["valueKey"], self.rows, self.roles)
-            self.mode = _agg_mode(self.measure, kpi["label"])
+            self.intent = _kpi_intent(kpi["label"], kpi["valueKey"], self.measure)
+            if self.intent == INTENT_COUNT:
+                self.mask = _condition_mask(kpi["label"], self.rows)
+                self.mode = "sum"  # charts use counts
+                self.measure = self.measure  # may still help labels; aggregation uses mask
+            elif self.intent in (INTENT_RATE, INTENT_AVERAGE):
+                self.mode = "mean"
+            else:
+                self.mode = _agg_mode(self.measure, kpi["label"])
             cats = list(self.roles["categorical"])
-            # rotate so agents differ: agent i starts from a different category when possible
-            if cats:
-                shift = (int(self.spec["order"]) - 1) % len(cats)
-                cats = cats[shift:] + cats[:shift]
-            self.dim1 = cats[0] if cats else ""
-            self.dim2 = next((c for c in cats[1:] if c != self.dim1), "")
-            if not self.dim2 and len(cats) > 1:
-                self.dim2 = cats[1]
+            self.dim1, self.dim2 = _pick_dimensions(self.rows, cats, order=int(self.spec["order"]))
             self.time = self.roles["time"][0] if self.roles["time"] else ""
-        bits = [b for b in (self.measure, self.dim1, self.dim2, self.time) if b]
+        bits = [b for b in (self.intent, self.measure, self.dim1, self.dim2, self.time) if b]
         return "Bound to " + ", ".join(bits) if bits else "No row-level columns — using Dashboard values"
+
+    def _dashboard_value(self) -> Any:
+        kpi = self.spec["kpi"]
+        bag = _bag(self.defn)
+        for key in (kpi.get("dataKey"), f"kpis_{kpi.get('sourcePageId', 'dashboard')}", "kpis_dashboard"):
+            bundle = bag.get(key) if key else None
+            if isinstance(bundle, dict) and kpi["valueKey"] in bundle:
+                val = bundle[kpi["valueKey"]]
+                if val not in (None, "", "—"):
+                    return val
+        flat = bag.get(kpi["valueKey"])
+        if isinstance(flat, (str, int, float)) and flat not in ("", "—"):
+            return flat
+        return None
+
+    def _recompute_primary(self) -> Any:
+        """When Dashboard value is missing, derive a primary from rows + intent."""
+        if not self.rows:
+            return "—"
+        kpi = self.spec["kpi"]
+        pct = self.intent == INTENT_RATE
+        prefix = "₹" if self.intent == INTENT_MONEY and self.measure and "inr" in self.measure.lower() else ""
+        if self.intent == INTENT_COUNT and self.mask:
+            return f"{sum(1 for ok in self.mask if ok):,}"
+        if self.measure:
+            nums = [v for v in (_num(r.get(self.measure)) for r in self.rows) if v is not None]
+            if not nums:
+                return "—"
+            if self.intent in (INTENT_RATE, INTENT_AVERAGE):
+                return _fmt_number(sum(nums) / len(nums), pct=pct)
+            total = sum(nums)
+            return _fmt_money(total, prefix) if prefix else _fmt_number(total, pct=False)
+        return f"{len(self.rows):,}"
 
     # stage: cards -------------------------------------------------------------
     def build_cards(self) -> str:
         spec = self.spec
         kpi = spec["kpi"]
-        bag = _bag(self.defn)
-        dash_value: Any = None
-        for key in (kpi.get("dataKey"), f"kpis_{kpi.get('sourcePageId', 'dashboard')}", "kpis_dashboard"):
-            bundle = bag.get(key) if key else None
-            if isinstance(bundle, dict) and kpi["valueKey"] in bundle:
-                dash_value = bundle[kpi["valueKey"]]
-                break
-        if dash_value in (None, ""):
-            flat = bag.get(kpi["valueKey"])
-            if isinstance(flat, (str, int, float)):
-                dash_value = flat
-        if dash_value in (None, ""):
-            dash_value = "—"
-        pk = f"{spec['id']}_primary"
+        sid = spec["id"]
+        dash_value = self._dashboard_value()
+        if dash_value in (None, "", "—"):
+            dash_value = self._recompute_primary()
+        pk = f"{sid}_primary"
         cards = [{"label": kpi["label"], "valueKey": pk, "color": "primary"}]
         bundle: Dict[str, Any] = {pk: dash_value}
 
-        pct = bool(re.search(r"pct|percent|rate|ratio|%", f"{self.measure} {kpi['label']}", re.I))
+        pct = self.intent == INTENT_RATE or bool(
+            re.search(r"pct|percent|rate|ratio|%", f"{self.measure} {kpi['label']}", re.I)
+        )
         cur = re.match(r"^\s*([₹$€£])", str(dash_value))
-        prefix = cur.group(1) if cur else ""
+        prefix = cur.group(1) if cur else ("" if not (self.measure and "inr" in self.measure.lower()) else "₹")
 
         def fmt(v: float) -> str:
-            return _fmt_money(v, prefix) if prefix else _fmt_number(v, pct=pct)
+            if pct:
+                return _fmt_number(v, pct=True)
+            if prefix:
+                return _fmt_money(v, prefix)
+            if self.intent == INTENT_MONEY and self.measure and re.search(r"inr", self.measure, re.I):
+                return _fmt_money(v, "₹")
+            return _fmt_number(v, pct=False)
 
-        if self.rows and self.measure:
+        # Intent-specific supporting cards (never clone the primary as Avg of the same thing)
+        if self.intent == INTENT_COUNT and self.rows and self.mask:
+            hit = sum(1 for ok in self.mask if ok)
+            pct_share = 100.0 * hit / max(1, len(self.rows))
+            cards.append({"label": "% of Records", "valueKey": f"{sid}_share", "color": "info"})
+            bundle[f"{sid}_share"] = _fmt_number(pct_share, pct=True)
+            if self.dim1:
+                top = _group_count(self.rows, self.dim1, self.mask, limit=1)
+                if top:
+                    cards.append(
+                        {"label": f"Top {_humanize(self.dim1)}", "valueKey": f"{sid}_top", "color": "warning"}
+                    )
+                    bundle[f"{sid}_top"] = top[0]["name"]
+        elif self.intent == INTENT_RATE and self.rows and self.measure and self.dim1:
+            grp = _group(self.rows, self.dim1, self.measure, "mean", limit=50)
+            if len(grp) >= 2:
+                # Higher is better for on-time / yield / satisfaction; lower is better for defect / empty / return / breach
+                lower_better = bool(
+                    re.search(
+                        r"defect|empty|return|breach|fail|delay|downtime|scrap|reject|risk|late",
+                        f"{kpi['label']} {self.measure}",
+                        re.I,
+                    )
+                )
+                best, worst = (grp[-1], grp[0]) if lower_better else (grp[0], grp[-1])
+                cards.append(
+                    {"label": f"Best {_humanize(self.dim1)}", "valueKey": f"{sid}_best", "color": "success"}
+                )
+                bundle[f"{sid}_best"] = f"{best['name']} ({_fmt_number(best['value'], pct=True)})"
+                cards.append(
+                    {"label": f"Worst {_humanize(self.dim1)}", "valueKey": f"{sid}_worst", "color": "warning"}
+                )
+                bundle[f"{sid}_worst"] = f"{worst['name']} ({_fmt_number(worst['value'], pct=True)})"
+            elif grp:
+                cards.append(
+                    {"label": f"Top {_humanize(self.dim1)}", "valueKey": f"{sid}_top", "color": "success"}
+                )
+                bundle[f"{sid}_top"] = grp[0]["name"]
+        elif self.intent == INTENT_AVERAGE and self.rows and self.measure:
             nums = [v for v in (_num(r.get(self.measure)) for r in self.rows) if v is not None]
             if nums:
-                avg = sum(nums) / len(nums)
-                cards.append({"label": f"Avg {_humanize(self.measure)}", "valueKey": f"{spec['id']}_avg", "color": "info"})
-                bundle[f"{spec['id']}_avg"] = fmt(avg)
-                top_val = max(nums)
-                cards.append({"label": f"Peak {_humanize(self.measure)}", "valueKey": f"{spec['id']}_peak", "color": "warning"})
-                bundle[f"{spec['id']}_peak"] = fmt(top_val)
-        if self.rows and self.dim1 and len(cards) < 3:
-            grp = _group(self.rows, self.dim1, self.measure, self.mode, limit=1)
-            if grp:
-                cards.append({"label": f"Top {_humanize(self.dim1)}", "valueKey": f"{spec['id']}_top", "color": "success"})
-                bundle[f"{spec['id']}_top"] = grp[0]["name"]
+                # Peak of the metric (not a duplicate of the average primary)
+                cards.append({"label": f"Peak {_humanize(self.measure)}", "valueKey": f"{sid}_peak", "color": "warning"})
+                bundle[f"{sid}_peak"] = fmt(max(nums))
+            if self.dim1:
+                # For averages, "worst" is usually the highest (delay, aging) — show top by mean
+                grp = _group(self.rows, self.dim1, self.measure, "mean", limit=1)
+                if grp:
+                    cards.append(
+                        {"label": f"Highest {_humanize(self.dim1)}", "valueKey": f"{sid}_top", "color": "info"}
+                    )
+                    bundle[f"{sid}_top"] = f"{grp[0]['name']} ({fmt(grp[0]['value'])})"
+        elif self.intent == INTENT_MONEY and self.rows and self.measure:
+            if self.dim1:
+                grp = _group(self.rows, self.dim1, self.measure, "sum", limit=1)
+                if grp:
+                    cards.append(
+                        {"label": f"Top {_humanize(self.dim1)}", "valueKey": f"{sid}_top", "color": "success"}
+                    )
+                    bundle[f"{sid}_top"] = grp[0]["name"]
+            if self.dim2 and len(cards) < 3:
+                share = _group(self.rows, self.dim2, self.measure, "sum", limit=20)
+                total = sum(g["value"] for g in share) or 1.0
+                if share:
+                    pct_top = 100.0 * share[0]["value"] / total
+                    cards.append(
+                        {
+                            "label": f"Top {_humanize(self.dim2)} Share",
+                            "valueKey": f"{sid}_share",
+                            "color": "info",
+                        }
+                    )
+                    bundle[f"{sid}_share"] = f"{share[0]['name']} ({_fmt_number(pct_top, pct=True)})"
+
         if len(cards) < 3 and self.rows:
-            cards.append({"label": "Records Analysed", "valueKey": f"{spec['id']}_records", "color": "info"})
-            bundle[f"{spec['id']}_records"] = f"{len(self.rows):,}"
+            cards.append({"label": "Records Analysed", "valueKey": f"{sid}_records", "color": "info"})
+            bundle[f"{sid}_records"] = f"{len(self.rows):,}"
         if len(cards) < 2:
-            # no rows at all: still give the agent a status card so the screen is never empty
-            cards.append({"label": "Agent Status", "valueKey": f"{spec['id']}_status", "color": "success"})
-            bundle[f"{spec['id']}_status"] = "Active"
+            cards.append({"label": "Agent Status", "valueKey": f"{sid}_status", "color": "success"})
+            bundle[f"{sid}_status"] = "Active"
         self.cards = cards[:3]
         self.kpi_bundle = {k: v for k, v in bundle.items() if k in {c["valueKey"] for c in self.cards}}
         return f"{len(self.cards)} KPI cards computed"
@@ -723,66 +1019,102 @@ class AgentBuild:
         sid = spec["id"]
         blocks: List[Dict[str, Any]] = []
         data: Dict[str, Any] = {}
-        label = _humanize(self.measure) if self.measure else spec["core"]
+        core = spec["core"]
+        use_count = self.intent == INTENT_COUNT and self.mask
+        series_name = (
+            "Count"
+            if use_count
+            else (_humanize(self.measure) if self.measure else core)
+        )
 
+        # Bar — by best entity dimension
         if self.rows and self.dim1:
-            grp = _group(self.rows, self.dim1, self.measure, self.mode, limit=10)
+            if use_count:
+                grp = _group_count(self.rows, self.dim1, self.mask, limit=10)
+                title = f"{core} by {_humanize(self.dim1)}"
+            else:
+                grp = _group(self.rows, self.dim1, self.measure, self.mode, limit=10)
+                title = f"{core} by {_humanize(self.dim1)}"
             if len(grp) >= 2:
                 key = f"agent_{sid}_by_{slugify(self.dim1)}"
                 data[key] = grp
                 blocks.append(
                     {
                         "type": "barChart",
-                        "title": f"{spec['core']} by {_humanize(self.dim1)}",
+                        "title": title,
                         "dataKey": key,
                         "xAxisKey": "name",
-                        "series": [{"dataKey": "value", "name": label}],
+                        "series": [{"dataKey": "value", "name": series_name}],
                     }
                 )
-                self.charts_meta.append({"type": "bar", "dimension": self.dim1, "measure": self.measure})
-        if self.rows and (self.dim2 or self.time or self.dim1):
-            pie_dim = self.dim2
-            grp2: List[Dict[str, Any]] = []
-            if pie_dim:
+                self.charts_meta.append({"type": "bar", "dimension": self.dim1, "measure": self.measure or "count"})
+
+        # Donut — share dim (money/rate: aggregate measure; count: condition counts; average: record share)
+        pie_dim = self.dim2 or self.dim1
+        if self.rows and pie_dim:
+            if use_count:
+                grp2 = _group_count(self.rows, pie_dim, self.mask, limit=8)
+                pie_title = f"{core} Share by {_humanize(pie_dim)}"
+            elif self.intent == INTENT_AVERAGE:
+                # Donut of record volume by dim is more useful than averaging into slices
+                grp2 = _group(self.rows, pie_dim, "", "sum", limit=8)
+                pie_title = f"Records by {_humanize(pie_dim)}"
+            else:
                 grp2 = _group(self.rows, pie_dim, self.measure, self.mode, limit=8)
-            if len([g for g in grp2 if g["value"] > 0]) < 2 and self.time:
-                periods = [
-                    {"name": t["period"], "value": t["value"]}
-                    for t in _trend(self.rows, self.time, self.measure, self.mode)
-                ]
-                if 2 <= len(periods) <= 6:  # a many-slice donut by period is unreadable
-                    pie_dim = self.time
-                    grp2 = periods
-            if len([g for g in grp2 if g["value"] > 0]) < 2 and self.dim1:
-                pie_dim = self.dim1
-                grp2 = _group(self.rows, pie_dim, self.measure, self.mode, limit=8)
+                pie_title = f"{core} Share by {_humanize(pie_dim)}"
+            if pie_dim == self.dim1 and len(blocks) >= 1:
+                # avoid identical bar+donut when only one good dim exists — try time buckets
+                if self.time:
+                    if use_count:
+                        periods = [
+                            {"name": t["period"], "value": t["value"]}
+                            for t in _trend_count(self.rows, self.time, self.mask)
+                        ]
+                    else:
+                        periods = [
+                            {"name": t["period"], "value": t["value"]}
+                            for t in _trend(self.rows, self.time, self.measure, self.mode)
+                        ]
+                    if 2 <= len(periods) <= 6:
+                        pie_dim = self.time
+                        grp2 = periods
+                        pie_title = f"{core} Share by Period"
             if pie_dim and len([g for g in grp2 if g["value"] > 0]) >= 2:
-                key = f"agent_{sid}_share_{slugify(pie_dim)}"
-                data[key] = grp2
-                blocks.append(
-                    {
-                        "type": "pieChart",
-                        "title": f"{spec['core']} by {_humanize(pie_dim)}",
-                        "dataKey": key,
-                    }
+                # skip if identical to the bar series
+                bar_key = f"agent_{sid}_by_{slugify(self.dim1)}" if self.dim1 else ""
+                same_as_bar = (
+                    pie_dim == self.dim1
+                    and bar_key in data
+                    and [g["name"] for g in data[bar_key][:5]] == [g["name"] for g in grp2[:5]]
                 )
-                self.charts_meta.append({"type": "donut", "dimension": pie_dim, "measure": self.measure})
+                if not same_as_bar:
+                    key = f"agent_{sid}_share_{slugify(pie_dim)}"
+                    data[key] = grp2
+                    blocks.append({"type": "pieChart", "title": pie_title, "dataKey": key})
+                    self.charts_meta.append(
+                        {"type": "donut", "dimension": pie_dim, "measure": self.measure or "count"}
+                    )
+
+        # Trend line
         if self.rows and self.time:
-            tr = _trend(self.rows, self.time, self.measure, self.mode)
-            if tr:
+            if use_count:
+                tr = _trend_count(self.rows, self.time, self.mask)
+            else:
+                tr = _trend(self.rows, self.time, self.measure, self.mode)
+            if len(tr) >= 2:
                 key = f"agent_{sid}_trend"
                 data[key] = tr
                 blocks.append(
                     {
                         "type": "lineChart",
-                        "title": f"{spec['core']} Trend",
+                        "title": f"{core} Trend",
                         "dataKey": key,
                         "xAxisKey": "period",
-                        "series": [{"dataKey": "value", "name": label}],
+                        "series": [{"dataKey": "value", "name": series_name}],
                     }
                 )
-                self.charts_meta.append({"type": "line", "dimension": self.time, "measure": self.measure})
-        # no row-level data → reuse an existing app chart so the page is never blank
+                self.charts_meta.append({"type": "line", "dimension": self.time, "measure": self.measure or "count"})
+
         if not blocks:
             blocks, data = self._borrow_existing_charts()
         self.blocks = blocks
@@ -849,6 +1181,7 @@ class AgentBuild:
             "path": spec["path"],
             "kpi": spec["kpi"],
             "objective": spec["objective"],
+            "intent": self.intent,
             "measure": self.measure,
             "dimensions": [d for d in (self.dim1, self.dim2) if d],
             "timeField": self.time,
@@ -949,14 +1282,9 @@ def merge_agent_results(
         bag.update(extra["data"])
         agents_meta.append(extra["meta"])
 
-    obs_idx = next(
-        (i for i, n in enumerate(nav) if "observability" in str(n.get("pageId") or "").lower()), len(nav)
-    )
-    nav[obs_idx:obs_idx] = new_nav
-    obs_page = next(
-        (i for i, p in enumerate(pages) if "observability" in str(p.get("id") or "").lower()), len(pages)
-    )
-    pages[obs_page:obs_page] = new_pages
+    pages = pages + new_pages
+    nav = nav + new_nav
+    pages, nav = _canonical_shell_order(pages, nav)
 
     out["pages"] = pages
     out["navigation"] = nav
@@ -970,6 +1298,56 @@ def merge_agent_results(
     meta["capabilities"] = caps
     out["meta"] = meta
     return out
+
+
+def _shell_band(page_id: str, label: str = "") -> int:
+    """0 Dashboard, 1 Analytics, 2 Predict, 3 AI Agents, 4 Observability, 5 other."""
+    pid = str(page_id or "").lower()
+    blob = f"{pid} {label}".lower()
+    if pid == "dashboard" or blob.strip() == "dashboard":
+        return 0
+    if pid == "analytics" or "analytics" in blob:
+        return 1
+    if pid == "predict" or re.search(r"\bpredict\b", blob):
+        return 2
+    if pid.startswith("agent_") or (re.search(r"\bagent\b", blob) and "observability" not in blob):
+        return 3
+    if pid == "observability" or "observability" in blob:
+        return 4
+    return 5
+
+
+def _canonical_shell_order(
+    pages: List[Dict[str, Any]], nav: List[Dict[str, Any]]
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Force Predict above Observability and keep AI Agents between them."""
+    agent_order: Dict[str, int] = {}
+    for n in nav:
+        if not isinstance(n, dict):
+            continue
+        pid = str(n.get("pageId") or "")
+        if not pid.startswith("agent_"):
+            continue
+        badge = str(n.get("badge") or "")
+        label = str(n.get("label") or "")
+        m = re.search(r"(\d+)", badge) or re.match(r"(\d+)[\.\)]", label)
+        agent_order[pid] = int(m.group(1)) if m else 50 + len(agent_order)
+
+    def nav_key(n: Dict[str, Any]) -> Tuple[int, int, str]:
+        pid = str(n.get("pageId") or "")
+        band = _shell_band(pid, str(n.get("label") or ""))
+        sub = agent_order.get(pid, 0) if band == 3 else 0
+        return (band, sub, pid)
+
+    def page_key(p: Dict[str, Any]) -> Tuple[int, int, str]:
+        pid = str(p.get("id") or "")
+        band = _shell_band(pid, str(p.get("title") or ""))
+        sub = agent_order.get(pid, 0) if band == 3 else 0
+        return (band, sub, pid)
+
+    nav_sorted = sorted([n for n in nav if isinstance(n, dict)], key=nav_key)
+    pages_sorted = sorted([p for p in pages if isinstance(p, dict)], key=page_key)
+    return pages_sorted, nav_sorted
 
 
 def apply_kpi_agents(defn: Dict[str, Any], *, requirement: str = "", prd: str = "") -> Dict[str, Any]:
