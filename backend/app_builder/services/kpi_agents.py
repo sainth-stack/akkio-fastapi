@@ -270,6 +270,8 @@ def ensure_agents_section(prd: str, requirement: str = "") -> str:
     text = prd or ""
     if not text.strip() or has_agents_section(text):
         return text
+    if is_ecommerce_storefront_prompt(requirement, ""):
+        return text
     specs = derive_agent_specs(None, requirement=requirement, prd=text)
     if not specs:
         return text
@@ -1165,7 +1167,7 @@ class AgentBuild:
             "agentId": spec["id"],
         }
         nav = {
-            "label": f"{spec['order']}. {spec['name']}",
+            "label": spec["name"],
             "path": spec["path"],
             "icon": "SmartToy",
             "pageId": page_id,
@@ -1234,10 +1236,38 @@ def strip_kpi_agents(defn: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+_DASHBOARD_ASK = re.compile(
+    r"dashboard kpis?|\bkpis?\s*:|screens?\s*:.*\bdashboard\b|"
+    r"\b(dashboard|analytics|predict|observability)\b.*\b(dashboard|analytics|predict|observability)\b",
+    re.I | re.S,
+)
+
+
+def is_ecommerce_storefront_prompt(requirement: str = "", prd: str = "") -> bool:
+    """Shop apps (cart, login, catalog) stay on the legacy ecommerce track — no KPI agents.
+
+    An explicit dashboard request (Screens / Dashboard KPIs) still gets agents.
+    """
+    if _DASHBOARD_ASK.search(requirement or ""):
+        return False
+    try:
+        from app_builder.services.fullstack_ecommerce_generator import is_ecommerce_domain
+
+        return bool(is_ecommerce_domain(requirement or "", "", ""))
+    except Exception:
+        return bool(re.search(r"\b(ecommerce|e-commerce|shopping cart|online store)\b", requirement or "", re.I))
+
+
 def agents_applicable(defn: Dict[str, Any]) -> bool:
     meta = defn.get("meta") if isinstance(defn.get("meta"), dict) else {}
     caps = meta.get("capabilities") or []
     if str(meta.get("domain") or "").lower() == "sap" or "sap_similar_tickets" in caps:
+        return False
+    if str(meta.get("domain") or "").lower() in ("ecommerce", "retail") and is_ecommerce_storefront_prompt(
+        str(meta.get("requirement") or ""), ""
+    ):
+        return False
+    if is_ecommerce_storefront_prompt(str(meta.get("requirement") or ""), ""):
         return False
     return True
 
@@ -1301,16 +1331,16 @@ def merge_agent_results(
 
 
 def _shell_band(page_id: str, label: str = "") -> int:
-    """0 Dashboard, 1 Analytics, 2 Predict, 3 AI Agents, 4 Observability, 5 other."""
+    """0 Dashboard, 1 AI Agents, 2 Analytics, 3 Predict, 4 Observability, 5 other."""
     pid = str(page_id or "").lower()
     blob = f"{pid} {label}".lower()
     if pid == "dashboard" or blob.strip() == "dashboard":
         return 0
-    if pid == "analytics" or "analytics" in blob:
-        return 1
-    if pid == "predict" or re.search(r"\bpredict\b", blob):
-        return 2
     if pid.startswith("agent_") or (re.search(r"\bagent\b", blob) and "observability" not in blob):
+        return 1
+    if pid == "analytics" or "analytics" in blob:
+        return 2
+    if pid == "predict" or re.search(r"\bpredict\b", blob):
         return 3
     if pid == "observability" or "observability" in blob:
         return 4
@@ -1336,13 +1366,13 @@ def _canonical_shell_order(
     def nav_key(n: Dict[str, Any]) -> Tuple[int, int, str]:
         pid = str(n.get("pageId") or "")
         band = _shell_band(pid, str(n.get("label") or ""))
-        sub = agent_order.get(pid, 0) if band == 3 else 0
+        sub = agent_order.get(pid, 0) if band == 1 else 0
         return (band, sub, pid)
 
     def page_key(p: Dict[str, Any]) -> Tuple[int, int, str]:
         pid = str(p.get("id") or "")
         band = _shell_band(pid, str(p.get("title") or ""))
-        sub = agent_order.get(pid, 0) if band == 3 else 0
+        sub = agent_order.get(pid, 0) if band == 1 else 0
         return (band, sub, pid)
 
     nav_sorted = sorted([n for n in nav if isinstance(n, dict)], key=nav_key)
@@ -1358,6 +1388,8 @@ def apply_kpi_agents(defn: Dict[str, Any], *, requirement: str = "", prd: str = 
         base = strip_kpi_agents(defn)
         meta = base.get("meta") if isinstance(base.get("meta"), dict) else {}
         req = requirement or str(meta.get("requirement") or "")
+        if is_ecommerce_storefront_prompt(req, prd):
+            return base
         specs = derive_agent_specs(base, requirement=req, prd=prd)
         if not specs:
             return base

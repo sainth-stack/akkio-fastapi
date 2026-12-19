@@ -28,6 +28,21 @@ Create a Manufacturing Quality Monitoring Dashboard with 4 pages:
         self.assertNotIn("1. Product Overview", system)
         self.assertIn("First Pass Yield", req)
 
+    def test_ecommerce_shop_prd_stays_off_dashboard_agents(self):
+        from app_builder.services.prd_prompt_builder import (
+            build_prd_prompts,
+            is_multi_page_dashboard_prompt,
+        )
+
+        req = (
+            "Build a ecommerce easy shop order management with user features login "
+            "features admin features , product , cart ,"
+        )
+        self.assertFalse(is_multi_page_dashboard_prompt(req))
+        system, _user = build_prd_prompts(req)
+        self.assertNotIn("## AI Agents", system)
+        self.assertNotIn("multi-page SaaS", system)
+
 
 if __name__ == "__main__":
     unittest.main()

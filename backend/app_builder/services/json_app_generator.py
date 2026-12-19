@@ -364,9 +364,17 @@ async def run_json_app_codegen(
 
     if not is_sap:
         try:
-            from app_builder.services.kpi_agents import derive_agent_specs, planned_event
+            from app_builder.services.kpi_agents import (
+                derive_agent_specs,
+                is_ecommerce_storefront_prompt,
+                planned_event,
+            )
 
-            early_specs = derive_agent_specs(None, requirement=requirement, prd=prd_text)
+            early_specs = (
+                []
+                if is_ecommerce_storefront_prompt(requirement, prd_text)
+                else derive_agent_specs(None, requirement=requirement, prd=prd_text)
+            )
             if early_specs:
                 await emit(planned_event(early_specs))
         except Exception as exc:  # never block the build on the early preview

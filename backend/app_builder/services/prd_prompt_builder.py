@@ -117,6 +117,13 @@ def infer_pages_from_requirement(requirement: str) -> List[str]:
 
 def is_multi_page_dashboard_prompt(requirement: str) -> bool:
     req = requirement or ""
+    try:
+        from app_builder.services.kpi_agents import is_ecommerce_storefront_prompt
+
+        if is_ecommerce_storefront_prompt(req, ""):
+            return False
+    except Exception:
+        pass
     pages = infer_pages_from_requirement(req)
     if len(pages) >= 2:
         return True
@@ -245,6 +252,16 @@ LLM Observability (prompts sent, outputs received, tokens, model cost) is a SEPA
             system_prompt += "\n" + fullstack_addendum
     else:
         system_prompt = _GENERIC_PRD_SYSTEM
+        try:
+            from app_builder.services.kpi_agents import is_ecommerce_storefront_prompt
+
+            if is_ecommerce_storefront_prompt(requirement, ""):
+                system_prompt = system_prompt.replace(AGENTS_PRD_RULES, "").replace(
+                    "- After **Application Pages**, add the `## AI Agents` section described below.\n",
+                    "",
+                )
+        except Exception:
+            pass
         if fullstack_addendum:
             system_prompt += "\n" + fullstack_addendum
 

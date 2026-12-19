@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import unittest
 
 os.environ.setdefault("KPI_AGENT_STAGE_DELAY", "0")
@@ -87,9 +88,14 @@ class KpiAgentApplyTests(unittest.TestCase):
         nav = out["navigation"]
         grouped = [n for n in nav if n.get("group") == "AI Agents"]
         self.assertEqual([n["badge"] for n in grouped], ["Agent 1", "Agent 2", "Agent 3"])
-        self.assertTrue(grouped[0]["label"].startswith("1. Inventory Value"))
+        self.assertFalse(re.match(r"^\d+[\.\)]\s*", grouped[0]["label"] or ""))
+        self.assertIn("Inventory Value", grouped[0]["label"])
         ids = [n["pageId"] for n in nav]
-        self.assertLess(ids.index(grouped[-1]["pageId"]), ids.index("observability") if "observability" in ids else 10**6)
+        # Dashboard → AI Agents → … → Observability
+        self.assertEqual(ids[0], "dashboard")
+        self.assertTrue(ids[1].startswith("agent_"))
+        if "observability" in ids:
+            self.assertLess(ids.index(grouped[-1]["pageId"]), ids.index("observability"))
         bag = out["data"]
         for page in agent_pages:
             types = [b["type"] for b in page["blocks"]]
@@ -262,10 +268,12 @@ class KpiAgentIntentTests(unittest.TestCase):
         }
         out = apply_kpi_agents(defn)
         ids = [n["pageId"] for n in out["navigation"]]
-        self.assertEqual(ids[:3], ["dashboard", "analytics", "predict"])
-        self.assertTrue(ids[3].startswith("agent_"))
+        self.assertEqual(ids[0], "dashboard")
+        self.assertTrue(ids[1].startswith("agent_"))
+        self.assertLess(ids.index(ids[1]), ids.index("analytics"))
+        self.assertLess(ids.index("analytics"), ids.index("predict"))
         self.assertEqual(ids[-1], "observability")
-        self.assertLess(ids.index("predict"), ids.index("observability"))
+        self.assertFalse(any(re.match(r"^\d+[\.\)]\s*", n["label"] or "") for n in out["navigation"] if n.get("group") == "AI Agents"))
 
         agents = {a["name"]: a for a in out["meta"]["agents"]}
         spend = next(a for a in out["meta"]["agents"] if "Spend" in a["name"])
