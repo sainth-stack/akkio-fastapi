@@ -39,9 +39,13 @@ Create a Manufacturing Quality Monitoring Dashboard with 4 pages:
             "features admin features , product , cart ,"
         )
         self.assertFalse(is_multi_page_dashboard_prompt(req))
-        system, _user = build_prd_prompts(req)
+        system, user = build_prd_prompts(req)
         self.assertNotIn("## AI Agents", system)
         self.assertNotIn("multi-page SaaS", system)
+        self.assertIn("Product Detail", system)
+        self.assertIn("Do NOT add KPI cards", system)
+        self.assertIn("Do not add KPIs, charts", user)
+        self.assertNotIn("KPI cards, charts, tables, filters", user)
 
 
 if __name__ == "__main__":

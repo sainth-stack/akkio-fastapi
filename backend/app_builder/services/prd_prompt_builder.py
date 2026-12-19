@@ -160,6 +160,73 @@ def _page_spec_template(page: str, requirement: str = "") -> str:
 """
 
 
+_ECOMMERCE_PRD_SYSTEM = """You are a Product Requirements Document (PRD) specialist for a simple ecommerce shop.
+Write a CLEAR, prompt-faithful PRD in Markdown. The user's prompt is the single source of truth.
+
+This is a shopping app, not an analytics dashboard.
+- Do NOT add KPI cards, charts, trend lines, analytics pages, or AI agents.
+- Do NOT invent metrics the user did not ask for.
+- Include login/register and admin only when the user asked for them.
+- Product catalog must match the shop type in the prompt (pharmacy, fashion, grocery, food, books, electronics). If the prompt only says shop/store/ecommerce, use a general retail catalog.
+
+Structure (use these headings exactly):
+
+# [Product Name]
+
+## Product Overview
+[2–4 sentences: shop, customers, admins if requested]
+
+## Goals
+- [3–5 goals about browsing, cart, checkout, and orders]
+
+## Application Pages
+### Home
+**Purpose:** Storefront landing with featured products and a link to the catalog.
+**Actions:** Browse products, Open cart
+
+### Register
+**Purpose:** Create a customer account.
+**Actions:** Register
+
+### Login
+**Purpose:** Sign in.
+**Actions:** Login
+
+### Products
+**Purpose:** Product listing the user can browse and filter.
+**Filters:** Category, search
+**Actions:** View details, Add to cart
+**Table columns:** Product name, Price, Stock, Category
+
+### Product Detail
+**Purpose:** One product: image, price, description, stock.
+**Actions:** Add to cart
+
+### Cart
+**Purpose:** Review items, change quantity, remove items.
+**Actions:** Update quantity, Remove, Proceed to checkout
+
+### Checkout
+**Purpose:** Place the order from the cart.
+**Actions:** Place order
+
+### Order Confirmation
+**Purpose:** Show the placed order.
+
+### Orders
+**Purpose:** Customer order history. Admin can view all orders when admin features were requested.
+**Actions:** View order
+
+## Functional Requirements
+- [Bullets for listing, detail, cart, checkout, login, and admin product/order management if requested]
+
+## Non-Functional Requirements
+- [Brief usability and performance notes]
+
+Do not add a Tech Stack section unless the instructions below ask for a fullstack app.
+"""
+
+
 def build_prd_prompts(
     requirement: str,
     *,
@@ -167,6 +234,31 @@ def build_prd_prompts(
 ) -> Tuple[str, str]:
     """Return (system_prompt, user_prompt) for PRD generation."""
     product_name = resolve_app_display_name(requirement=requirement)
+    try:
+        from app_builder.services.kpi_agents import is_ecommerce_storefront_prompt
+
+        if is_ecommerce_storefront_prompt(requirement, ""):
+            system_prompt = _ECOMMERCE_PRD_SYSTEM
+            if fullstack_addendum:
+                system_prompt += "\n" + fullstack_addendum
+                system_prompt += (
+                    "\nFor this shop, Application Modules are the shop screens above "
+                    "(Home, Login, Register, Products, Product Detail, Cart, Checkout, Orders). "
+                    "Do not add KPI dashboards or charts.\n"
+                )
+            user_prompt = f"""Write the PRD for this ecommerce shop.
+
+--- USER PROMPT (source of truth) ---
+{requirement.strip()}
+--- END PROMPT ---
+
+Product name: {product_name}
+Describe the shop screens only: product listing, product detail, cart, checkout, and login/admin if the prompt asks for them.
+Do not add KPIs, charts, or analytics.
+"""
+            return system_prompt, user_prompt
+    except Exception:
+        pass
     pages = infer_pages_from_requirement(requirement)
 
     maintenance = _asks_maintenance(requirement)
