@@ -17,6 +17,7 @@ from app_builder.services.kpi_agents import (
     agent_name_for_kpi,
     apply_kpi_agents,
     derive_agent_specs,
+    parse_named_agents,
     parse_prd_agents,
     run_agent_codegen_events,
     run_kpi_agents_phase,
@@ -77,6 +78,26 @@ class KpiAgentNamingTests(unittest.TestCase):
         agents = parse_prd_agents(prd)
         self.assertEqual([a["name"] for a in agents], ["Cash Agent", "Risk Agent"])
         self.assertEqual(agents[1]["purpose"], "Watches risk.")
+
+    def test_named_agents_are_read_from_the_prompt(self):
+        req = (
+            "AI Agents:\n"
+            "1. Inventory Agent detects insufficient available stock.\n"
+            "2. Supplier Agent discovers that an open purchase order may arrive late.\n"
+            "3. Risk Agent classifies the material as high risk and identifies the affected production orders.\n"
+        )
+        agents = parse_named_agents(req)
+        self.assertEqual(
+            [a["name"] for a in agents],
+            ["Inventory Agent", "Supplier Agent", "Risk Agent"],
+        )
+        self.assertIn("insufficient available stock", agents[0]["purpose"])
+        specs = derive_agent_specs(None, requirement=req)
+        self.assertEqual([s["name"] for s in specs], ["Inventory Agent", "Supplier Agent", "Risk Agent"])
+        self.assertTrue(all(s["named"] for s in specs))
+        self.assertEqual(specs[0]["kpi"]["label"], "Insufficient Stock")
+        self.assertEqual(specs[1]["kpi"]["label"], "Late Purchase Orders")
+        self.assertEqual(specs[2]["kpi"]["label"], "High Risk Materials")
 
 
 class KpiAgentApplyTests(unittest.TestCase):
@@ -293,6 +314,122 @@ class KpiAgentIntentTests(unittest.TestCase):
         bar = next(b for b in page["blocks"] if b["type"] == "barChart")
         series = out["data"][bar["dataKey"]]
         self.assertEqual(sum(r["value"] for r in series), 3.0)
+
+
+NAMED_REQ = """
+Manufacturing supply risk.
+Screens:
+1. Dashboard
+2. Analytics
+3. Predict
+4. Observability
+
+Dashboard KPIs:
+- Total Inventory Value
+- Low Stock Items
+- High Risk Materials
+
+AI Agents:
+1. Inventory Agent detects insufficient available stock.
+2. Supplier Agent discovers that an open purchase order may arrive late.
+3. Risk Agent classifies the material as high risk and identifies the affected production orders.
+"""
+
+NAMED_ROWS = [
+    {"sku": "SKU-1", "material": "Pump", "category": "Mechanical", "warehouse": "Chennai WH", "month": "2025-01",
+     "quantity_on_hand": 10, "reorder_point": 40, "shortage_risk": "High", "supplier": "Apex",
+     "po_number": "PO-1", "po_status": "Open", "delay_days": 5, "production_order": "PROD-1", "production_status": "Blocked"},
+    {"sku": "SKU-2", "material": "Coil", "category": "Raw", "warehouse": "Pune WH", "month": "2025-01",
+     "quantity_on_hand": 80, "reorder_point": 40, "shortage_risk": "Low", "supplier": "Prime",
+     "po_number": "PO-2", "po_status": "Open", "delay_days": 0, "production_order": "PROD-2", "production_status": "Released"},
+    {"sku": "SKU-3", "material": "Valve", "category": "Electrical", "warehouse": "Chennai WH", "month": "2025-02",
+     "quantity_on_hand": 12, "reorder_point": 30, "shortage_risk": "High", "supplier": "Apex",
+     "po_number": "PO-3", "po_status": "Delayed", "delay_days": 4, "production_order": "PROD-3", "production_status": "In Progress"},
+    {"sku": "SKU-4", "material": "Wire", "category": "Electrical", "warehouse": "Pune WH", "month": "2025-02",
+     "quantity_on_hand": 50, "reorder_point": 20, "shortage_risk": "Low", "supplier": "Metro",
+     "po_number": "PO-4", "po_status": "Received", "delay_days": 0, "production_order": "PROD-4", "production_status": "Released"},
+    {"sku": "SKU-5", "material": "Gasket", "category": "Consumable", "warehouse": "Gurugram WH", "month": "2025-03",
+     "quantity_on_hand": 8, "reorder_point": 25, "shortage_risk": "Medium", "supplier": "Prime",
+     "po_number": "PO-5", "po_status": "Open", "delay_days": 3, "production_order": "PROD-5", "production_status": "Released"},
+    {"sku": "SKU-6", "material": "Bearing", "category": "Mechanical", "warehouse": "Gurugram WH", "month": "2025-03",
+     "quantity_on_hand": 60, "reorder_point": 20, "shortage_risk": "Low", "supplier": "Metro",
+     "po_number": "PO-6", "po_status": "Open", "delay_days": 0, "production_order": "PROD-6", "production_status": "Released"},
+]
+
+
+class NamedAgentScreenTests(unittest.TestCase):
+    def test_named_agents_replace_kpi_agents_and_build_distinct_screens(self):
+        defn = {
+            "meta": {"appName": "Supply", "domain": "manufacturing", "requirement": NAMED_REQ},
+            "navigation": [
+                {"label": "Dashboard", "path": "/", "pageId": "dashboard"},
+                {"label": "Analytics", "path": "/analytics", "pageId": "analytics"},
+            ],
+            "pages": [
+                {"id": "dashboard", "title": "Dashboard", "blocks": [
+                    {"type": "kpiRow", "dataKey": "kpis_dashboard", "items": [
+                        {"label": "Total Inventory Value", "valueKey": "total_inventory_value"},
+                        {"label": "Low Stock Items", "valueKey": "low_stock_items"},
+                        {"label": "High Risk Materials", "valueKey": "high_risk_materials"},
+                        {"label": "Open Purchase Orders", "valueKey": "open_purchase_orders"},
+                    ]}]},
+                {"id": "analytics", "title": "Analytics", "blocks": []},
+            ],
+            "data": {
+                "kpis_dashboard": {
+                    "total_inventory_value": "₹1L",
+                    "low_stock_items": "3",
+                    "high_risk_materials": "2",
+                    "open_purchase_orders": "4",
+                },
+                "source_uploaded_template": NAMED_ROWS,
+            },
+        }
+        out = apply_kpi_agents(defn, requirement=NAMED_REQ)
+        agents = out["meta"]["agents"]
+        self.assertEqual([a["name"] for a in agents], ["Inventory Agent", "Supplier Agent", "Risk Agent"])
+        self.assertEqual(len(agents), 3)
+        nav = [n["label"] for n in out["navigation"] if n.get("group") == "AI Agents"]
+        self.assertEqual(nav, ["Inventory Agent", "Supplier Agent", "Risk Agent"])
+
+        pages = {a["name"]: next(p for p in out["pages"] if p["id"] == a["pageId"]) for a in agents}
+        tables = {}
+        for name, page in pages.items():
+            types = [b["type"] for b in page["blocks"]]
+            self.assertEqual(types[0], "kpiRow")
+            self.assertIn("dataTable", types)
+            table = next(b for b in page["blocks"] if b["type"] == "dataTable")
+            rows = out["data"][table["dataKey"]]
+            self.assertTrue(rows)
+            tables[name] = rows
+            cards = [c["label"] for c in page["blocks"][0]["items"]]
+            self.assertFalse(any(c.startswith("Avg ") for c in cards))
+
+        inv = out["data"][pages["Inventory Agent"]["blocks"][0]["dataKey"]]
+        self.assertEqual(list(inv.values())[0], "3")
+        self.assertTrue(all(int(r["quantity_on_hand"]) < int(r["reorder_point"]) for r in tables["Inventory Agent"]))
+
+        sup = out["data"][pages["Supplier Agent"]["blocks"][0]["dataKey"]]
+        self.assertEqual(list(sup.values())[0], "3")
+        self.assertTrue(all(int(r["delay_days"]) > 0 for r in tables["Supplier Agent"]))
+
+        risk_cards = [c["label"] for c in pages["Risk Agent"]["blocks"][0]["items"]]
+        self.assertIn("Affected Production Orders", risk_cards)
+        risk = out["data"][pages["Risk Agent"]["blocks"][0]["dataKey"]]
+        self.assertEqual(list(risk.values())[0], "2")
+        self.assertTrue(all(r["shortage_risk"] == "High" for r in tables["Risk Agent"]))
+        self.assertNotEqual(
+            [r["sku"] for r in tables["Inventory Agent"]],
+            [r["sku"] for r in tables["Risk Agent"]],
+        )
+
+    def test_agent_lines_are_not_app_screens(self):
+        from app_builder.services.app_definition_generator import extract_screens_from_plan
+
+        screens = extract_screens_from_plan(requirement=NAMED_REQ)
+        titles = [s["title"] for s in screens]
+        self.assertIn("Dashboard", titles)
+        self.assertFalse(any("Agent" in t for t in titles))
 
 
 class KpiAgentStreamingTests(unittest.TestCase):

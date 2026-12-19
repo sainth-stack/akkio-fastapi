@@ -409,7 +409,7 @@ def _compute_kpi_value(label: str, value_key: str, rows: List[Dict[str, Any]]) -
         high = 0
         high_ids: set = set()
         for r in rows:
-            risk = str(r.get("risk_level") or r.get("risk") or "").lower()
+            risk = str(r.get("risk_level") or r.get("shortage_risk") or r.get("risk") or r.get("delay_risk") or "").lower()
             if "high" in risk:
                 high += 1
                 vid = r.get("vendor_id") or r.get("supplier_id") or r.get("vendor_name") or r.get("supplier_name")
@@ -1535,7 +1535,7 @@ def apply_source_data_pipeline(
     project_id: str = "",
     recompute_from_source: Optional[bool] = None,
 ) -> Dict[str, Any]:
-    """Recompute data from source rows, then (re)attach one AI agent screen per Dashboard KPI."""
+    """Recompute data from source rows, then (re)attach one AI agent screen per named agent or Dashboard KPI."""
     from app_builder.services.kpi_agents import apply_kpi_agents, strip_kpi_agents
 
     out = _apply_source_data_pipeline_core(

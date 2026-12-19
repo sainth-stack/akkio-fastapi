@@ -1,0 +1,25 @@
+record_id,sku,material,category,warehouse,month,quantity_on_hand,reorder_point,inventory_value_inr,shortage_risk,supplier,po_number,po_status,delay_days,production_order,production_status
+SR-0001,SKU-1001,Hydraulic Pump,Mechanical,Chennai WH,2025-01,40,80,32000,High,Apex Steel,PO-9001,Open,6,PROD-1001,Released
+SR-0002,SKU-1001,Hydraulic Pump,Mechanical,Pune WH,2025-02,120,80,96000,Low,Apex Steel,PO-9002,Received,0,PROD-1002,Released
+SR-0003,SKU-1002,Steel Coil,Raw Material,Chennai WH,2025-01,30,90,28500,High,Prime Metals,PO-9003,Open,4,PROD-1003,In Progress
+SR-0004,SKU-1002,Steel Coil,Raw Material,Gurugram WH,2025-02,200,90,190000,Low,Prime Metals,PO-9004,Open,0,PROD-1004,Released
+SR-0005,SKU-1003,Control Valve,Electrical,Pune WH,2025-01,25,60,27500,High,Metro Components,PO-9005,Delayed,8,PROD-1005,Blocked
+SR-0006,SKU-1003,Control Valve,Electrical,Gurugram WH,2025-03,90,60,99000,Medium,Metro Components,PO-9006,Open,0,PROD-1006,Released
+SR-0007,SKU-1004,Bearing Kit,Mechanical,Chennai WH,2025-02,15,50,18750,High,Narmada Tools,PO-9007,Open,3,PROD-1007,In Progress
+SR-0008,SKU-1004,Bearing Kit,Mechanical,Pune WH,2025-03,70,50,87500,Low,Narmada Tools,PO-9008,Received,0,PROD-1008,Released
+SR-0009,SKU-1005,Copper Wire,Electrical,Gurugram WH,2025-01,18,40,25200,High,Apex Steel,PO-9009,Delayed,5,PROD-1009,Blocked
+SR-0010,SKU-1005,Copper Wire,Electrical,Chennai WH,2025-03,55,40,77000,Low,Prime Metals,PO-9010,Open,0,PROD-1010,Released
+SR-0011,SKU-1006,Gasket Set,Consumable,Pune WH,2025-02,12,35,18600,High,Metro Components,PO-9011,Open,7,PROD-1011,In Progress
+SR-0012,SKU-1006,Gasket Set,Consumable,Gurugram WH,2025-03,48,35,74400,Medium,Narmada Tools,PO-9012,Open,0,PROD-1012,Released
+SR-0013,SKU-1001,Hydraulic Pump,Mechanical,Gurugram WH,2025-03,95,80,76000,Low,Metro Components,PO-9013,Open,2,PROD-1013,Released
+SR-0014,SKU-1002,Steel Coil,Raw Material,Pune WH,2025-03,110,90,104500,Low,Narmada Tools,PO-9014,Received,0,PROD-1014,Closed
+SR-0015,SKU-1003,Control Valve,Electrical,Chennai WH,2025-02,22,60,24200,High,Prime Metals,PO-9015,Open,0,PROD-1015,Blocked
+SR-0016,SKU-1004,Bearing Kit,Mechanical,Gurugram WH,2025-01,64,50,80000,Low,Apex Steel,PO-9016,Open,0,PROD-1016,Released
+SR-0017,SKU-1005,Copper Wire,Electrical,Pune WH,2025-02,16,40,22400,High,Metro Components,PO-9017,Delayed,9,PROD-1017,In Progress
+SR-0018,SKU-1006,Gasket Set,Consumable,Chennai WH,2025-01,44,35,68200,Low,Narmada Tools,PO-9018,Open,0,PROD-1018,Released
+SR-0019,SKU-1001,Hydraulic Pump,Mechanical,Pune WH,2025-01,28,80,22400,High,Prime Metals,PO-9019,Open,4,PROD-1019,Released
+SR-0020,SKU-1002,Steel Coil,Raw Material,Gurugram WH,2025-01,150,90,142500,Medium,Apex Steel,PO-9020,Open,0,PROD-1020,Released
+SR-0021,SKU-1003,Control Valve,Electrical,Gurugram WH,2025-02,33,60,36300,High,Narmada Tools,PO-9021,Delayed,6,PROD-1021,Blocked
+SR-0022,SKU-1004,Bearing Kit,Mechanical,Chennai WH,2025-03,58,50,72500,Low,Metro Components,PO-9022,Received,0,PROD-1022,Released
+SR-0023,SKU-1005,Copper Wire,Electrical,Gurugram WH,2025-03,21,40,29400,High,Prime Metals,PO-9023,Open,5,PROD-1023,In Progress
+SR-0024,SKU-1006,Gasket Set,Consumable,Pune WH,2025-01,19,35,29450,Medium,Apex Steel,PO-9024,Open,0,PROD-1024,Released

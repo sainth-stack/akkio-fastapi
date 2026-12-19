@@ -1650,7 +1650,7 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
                     if (data.event === 'agents_planned') {
                         pushAgentEvent(data, { focusAgentsTab: false });
                         const names = (data.agents || []).map((a) => a.agent_name).join(', ');
-                        appendAi(`\nKPI agents planned (${(data.agents || []).length}): ${names}\n`);
+                        appendAi(`\nAI agents planned (${(data.agents || []).length}): ${names}\n`);
                     }
 
                     if (data.event === 'agent_progress') {

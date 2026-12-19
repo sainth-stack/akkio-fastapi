@@ -11,7 +11,8 @@ from app_builder.services.app_definition_generator import (
     resolve_app_display_name,
 )
 
-from app_builder.services.kpi_agents import AGENTS_PRD_RULES
+from app_builder.services.kpi_agents import AGENTS_PRD_RULES, parse_named_agents
+from app_builder.services.kpi_registry import extract_formal_kpi_labels
 
 _GENERIC_PRD_SYSTEM = """You are a Product Requirements Document (PRD) specialist.
 Write a CLEAR, prompt-faithful PRD in Markdown. The user's prompt is the single source of truth.
@@ -264,8 +265,23 @@ Do not add KPIs, charts, or analytics.
     maintenance = _asks_maintenance(requirement)
     observability = _asks_observability(requirement)
     material = _asks_material_inventory(requirement)
+    declared_kpis = extract_formal_kpi_labels(requirement=requirement)
+    named_agents = parse_named_agents(requirement)
     kpi_defs = ""
-    if material and not maintenance:
+    if material and not maintenance and declared_kpis:
+        kpi_lines = "\n".join(f"- {label}" for label in declared_kpis)
+        kpi_defs += f"""
+## Dashboard KPIs (use only these, in this order)
+{kpi_lines}
+Do not add other inventory KPIs. Dashboard KPIs are not AI agents.
+"""
+    elif material and not maintenance and named_agents:
+        kpi_defs += """
+## Dashboard KPIs
+Use only KPI names the user wrote. Do not invent a standard inventory KPI list.
+Dashboard KPIs are not AI agents.
+"""
+    elif material and not maintenance:
         kpi_defs += """
 ## Material / inventory KPIs (Dashboard only)
 Use these KPI names on the Dashboard **KPIs:** subsection — not on Analytics or Reports:
@@ -280,6 +296,16 @@ Use these KPI names on the Dashboard **KPIs:** subsection — not on Analytics o
 
 **Table columns** on Dashboard: sku, product_name, warehouse, quantity_on_hand, reorder_point, unit_cost, status.
 Do NOT use inspection_id, production_line, units_inspected for material/inventory prompts.
+"""
+    if named_agents:
+        agent_lines = "\n".join(
+            f"{i}. {a['name']}" + (f" — {a['purpose']}" if a.get("purpose") else "")
+            for i, a in enumerate(named_agents, start=1)
+        )
+        kpi_defs += f"""
+## Named AI Agents (copy exactly)
+{agent_lines}
+Write one `## AI Agents` entry per agent above. Do not create agents from Dashboard KPIs.
 """
     if observability:
         kpi_defs += """
@@ -367,6 +393,7 @@ LLM Observability (prompts sent, outputs received, tokens, model cost) is a SEPA
 Product name: {product_name}
 Application pages to document under ## Application Pages: {page_line}
 
-Follow the structure in your instructions. Be specific and implementation-ready for UI generation (KPI cards, charts, tables, filters)."""
+Follow the structure in your instructions. Be specific and implementation-ready for UI generation (KPI cards, charts, tables, filters).
+If the user listed AI agents, document exactly those agents. Do not turn Dashboard KPIs into agents."""
 
     return system_prompt, user_prompt

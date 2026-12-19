@@ -94,7 +94,11 @@ export default function PageRenderer({ pageId }: { pageId: string }) {
               ) : null}
             </Box>
             {agent.kpi?.label ? (
-              <Chip variant="outlined" size="small" label={`KPI: ${agent.kpi.label}`} />
+              <Chip
+                variant="outlined"
+                size="small"
+                label={agent.named ? agent.kpi.label : `KPI: ${agent.kpi.label}`}
+              />
             ) : null}
           </Paper>
         ) : null}

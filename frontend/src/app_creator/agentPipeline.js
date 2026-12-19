@@ -116,7 +116,7 @@ export function seedPlannedAgents(accumulator, data) {
             kpi: a.kpi,
             objective: a.objective,
             progress_pct: prev.progress_pct || 0,
-            message: prev.message || `Queued — will build from KPI «${a.kpi}».`,
+            message: prev.message || (a.objective ? `Queued — ${a.objective}` : `Queued — will build ${a.agent_name}.`),
         };
     });
     return next;

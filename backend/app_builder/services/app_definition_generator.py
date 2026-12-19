@@ -166,6 +166,8 @@ def _looks_like_kpi_or_chart_title(title: str) -> bool:
         return True
     if _slug(t) in _EXPLICIT_APP_PAGES or low in _EXPLICIT_APP_PAGES:
         return False
+    if re.search(r"\bagents?\b", low):
+        return True
     if re.search(
         r"\b(total|average|avg|count|sum|value|items?|rate|spend|stock|reorder|"
         r"inventory|lead time|defect|delivery|otd|trend|vs\.?|by )\b",
@@ -233,6 +235,8 @@ def _is_plausible_app_page_name(name: str) -> bool:
     # Explicit short page names from the user prompt (incl. Predict / Observability).
     if n.lower() in _EXPLICIT_APP_PAGES or _slug(n) in _EXPLICIT_APP_PAGES:
         return True
+    if re.search(r"\bagents?\b", n, re.I):
+        return False
     if _looks_like_kpi_or_chart_title(n):
         return False
     if re.search(r"\brag(\s+chat)?\b", n, re.I):

@@ -1,13 +1,15 @@
-"""Dynamic per-KPI AI agents.
+"""Dynamic AI agents for generated apps.
 
-One agent per Dashboard KPI. Each agent owns a screen ("<KPI> Overview") with three KPI
-cards, a bar chart by category, a donut by a second dimension and (when the data has a
-time field) a trend line. Everything is derived from the final AppDefinition, so it works
-for any prompt, any KPI count and any uploaded data — with or without an LLM.
+When the prompt names agents (for example "1. Inventory Agent detects insufficient
+available stock."), each named agent owns a screen built from that responsibility:
+finding cards, charts, and a table of the matching records. Dashboard KPIs stay on
+the Dashboard. If the prompt names no agents, one agent is still created per
+Dashboard KPI so older prompts keep working.
 
 Public API
 ----------
-- ``derive_agent_specs``  : KPI → ordered ``AgentSpec`` dicts (names, ids, badges).
+- ``parse_named_agents``  : read agent names and responsibilities from the prompt.
+- ``derive_agent_specs``  : named agents, or Dashboard KPIs, → ordered ``AgentSpec`` dicts.
 - ``parse_prd_agents``    : read the PRD "AI Agents" section (optional naming override).
 - ``strip_kpi_agents``    : remove previously generated agent pages/nav/data (idempotency).
 - ``build_agent_artifacts``: compute one agent's page + data in staged, reportable steps.
@@ -99,10 +101,12 @@ def _num(val: Any) -> Optional[float]:
 
 
 _UNIT_TAIL = re.compile(r"\s+(inr|usd|eur|gbp|aed)$", re.I)
+_PO_WORD = re.compile(r"\bPo\b")
 
 
 def _humanize(field: str) -> str:
     text = re.sub(r"\s+", " ", re.sub(r"[_\-]+", " ", field or "")).strip().title()
+    text = _PO_WORD.sub("PO", text)
     return _UNIT_TAIL.sub("", text) or text
 
 
@@ -170,6 +174,85 @@ def _core_title(agent_name: str) -> str:
     return re.sub(r"\s+agent$", "", agent_name or "", flags=re.I).strip() or agent_name
 
 
+_NAMED_AGENT_LINE = re.compile(
+    r"^(?:\*\*)?\s*"
+    r"([A-Za-z][A-Za-z0-9/&'-]*(?:\s+[A-Za-z][A-Za-z0-9/&'-]*){0,4}\s+Agent)"
+    r"\b(?:\*\*)?\s*(.*)$",
+    re.I,
+)
+
+
+def _title_agent_name(name: str) -> str:
+    words = re.sub(r"\s+", " ", (name or "").strip()).split(" ")
+    out = []
+    for w in words:
+        if w.lower() == "agent":
+            out.append("Agent")
+        elif w.isupper() and len(w) > 1:
+            out.append(w)
+        else:
+            out.append(w[:1].upper() + w[1:])
+    text = " ".join(out).strip()
+    if text and not re.search(r"\bAgent$", text):
+        text = f"{text} Agent"
+    return text
+
+
+def _clean_agent_purpose(text: str) -> str:
+    purpose = re.sub(r"^[\s:\-–—*]+", "", text or "").strip().strip("*").strip()
+    purpose = re.sub(r"\s+", " ", purpose)
+    return purpose.rstrip(".")
+
+
+def parse_named_agents(text: str) -> List[Dict[str, str]]:
+    """Read lines such as '1. Inventory Agent detects insufficient available stock.'"""
+    if not text:
+        return []
+    out: List[Dict[str, str]] = []
+    seen: set = set()
+    for raw in str(text).splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            heading = re.sub(r"^#{1,6}\s*", "", line).strip()
+            line = heading
+        line = re.sub(r"^(?:\d+[\.\)]\s*|[-*•]\s*)", "", line).strip()
+        line = line.strip("*").strip()
+        if re.match(r"^(?:ai\s+)?agents?\b", line, re.I) and not re.search(r"\bagent\b.+\b(?:detect|discover|classif|monitor|identif|watch|find)", line, re.I):
+            continue
+        m = _NAMED_AGENT_LINE.match(line)
+        if not m:
+            continue
+        name = _title_agent_name(m.group(1))
+        if name.lower() in {"ai agent", "kpi agent", "the agent", "an agent"}:
+            continue
+        purpose = _clean_agent_purpose(m.group(2))
+        # A bare name with no responsibility is still an agent when it was listed as one.
+        key = name.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({"name": name, "purpose": purpose, "kpi": ""})
+        if len(out) >= MAX_AGENTS:
+            break
+    return out
+
+
+def declared_agents(requirement: str = "", prd: str = "") -> List[Dict[str, str]]:
+    """Agents the user named. The requirement wins over a generated PRD section."""
+    named = parse_named_agents(requirement)
+    if named:
+        return named
+    prd_agents = parse_prd_agents(prd)
+    # PRD sections written from Dashboard KPIs carry a KPI bullet and no user responsibility.
+    # Only treat a PRD list as declared when at least one agent has a purpose and no KPI tie.
+    if prd_agents and any(a.get("purpose") for a in prd_agents) and not any(a.get("kpi") for a in prd_agents):
+        return [
+            {"name": _title_agent_name(a["name"]), "purpose": a.get("purpose") or "", "kpi": ""}
+            for a in prd_agents
+        ]
+    return []
+
+
 def parse_prd_agents(prd: str) -> List[Dict[str, str]]:
     """Read the PRD 'AI Agents' section: '### 1. Inventory Value Agent' + KPI/Purpose bullets."""
     lines = (prd or "").split("\n")
@@ -212,18 +295,25 @@ def parse_prd_agents(prd: str) -> List[Dict[str, str]]:
     for g in groups:
         head = re.sub(r"^(?:#{3,6}\s*|\d+[\.\)]\s*|[-*•]\s*)", "", g[0].strip()).strip().strip("*").strip()
         head = re.sub(r"^agent\s*\d+\s*[:\-–—]\s*", "", head, flags=re.I).strip()
-        head = re.sub(r"\s*[:\-–—]\s*.*$", "", head).strip() if re.search(r"agent\s*[:\-–—]", head, re.I) else head
         head = re.sub(r"^\d+[\.\)]\s*", "", head).strip()
+        inline_purpose = ""
+        named = _NAMED_AGENT_LINE.match(head)
+        if named:
+            head = _title_agent_name(named.group(1))
+            inline_purpose = _clean_agent_purpose(named.group(2))
+        else:
+            head = re.sub(r"\s*[:\-–—]\s*.*$", "", head).strip() if re.search(r"agent\s*[:\-–—]", head, re.I) else head
         if not re.search(r"agent\b", head, re.I):
             continue
         body = "\n".join(g[1:])
         km = re.search(r"(?im)\bkpi\b\s*[:\-–]\s*\**\s*([^\n*]+)", body)
         pm = re.search(r"(?im)\b(?:purpose|objective|goal|focus)\b\s*[:\-–]\s*\**\s*([^\n]+)", body)
+        purpose = (pm.group(1).strip().strip("*") if pm else "") or inline_purpose
         out.append(
             {
                 "name": head,
                 "kpi": km.group(1).strip() if km else "",
-                "purpose": pm.group(1).strip().strip("*") if pm else "",
+                "purpose": purpose,
             }
         )
     return out[:MAX_AGENTS]
@@ -231,33 +321,54 @@ def parse_prd_agents(prd: str) -> List[Dict[str, str]]:
 
 # --------------------------------------------------------------------------- PRD support
 AGENTS_PRD_RULES = """
-## AI Agents (one per Dashboard KPI) — REQUIRED, placed immediately after the Dashboard KPI definitions
-Create one AI agent for EVERY KPI listed on the Dashboard (same count, same order — never invent extra agents).
-Heading must be exactly `## AI Agents`. For each KPI write:
-### N. <Short Name> Agent
-- **KPI:** <exact Dashboard KPI label>
-- **Purpose:** <one sentence: what the agent monitors and explains>
-- **Metrics:** <3 KPI cards shown on the agent screen — the KPI itself plus two supporting metrics>
-- **Charts:** Bar chart: <measure> by <category>; Donut chart: <measure> by <second dimension>; Line chart: <measure> Trend (only if the data has a date/month field)
-- **Data fields:** <columns/fields from the prompt or uploaded data used by this agent>
-Name agents after the KPI (e.g. KPI "Total Inventory Value" → "Inventory Value Agent"). The sidebar lists them under an **AI Agents** group as "1. <Name> Agent" with an "Agent 1" badge; each agent has its own screen "<Name> Overview".
+## AI Agents — REQUIRED, placed immediately after the Application Pages
+Agents are separate from Dashboard KPIs. Do NOT create one agent per Dashboard KPI.
+If the user prompt lists agents, copy those agents exactly: same names, same order, same responsibilities. Never add, drop, rename, or replace them with KPI agents.
+If the user prompt lists no agents, create one agent per Dashboard KPI (same count and order).
+Heading must be exactly `## AI Agents`. For each agent write:
+### N. <Agent Name>
+- **Purpose:** <the responsibility from the user prompt, one sentence>
+- **Findings:** <the records this agent must detect, using columns from the prompt or uploaded data>
+- **Metrics:** <3 cards that describe this agent's findings — counts, share, and the top affected group>
+- **Charts:** Bar chart of the findings by the main group; Donut chart by a second group; Line chart Trend when a date/month field exists
+- **Table:** <the affected records, with the columns needed to explain the finding>
+- **Data fields:** <columns from the prompt or uploaded data used by this agent>
+The sidebar lists agents under an **AI Agents** group using the agent name only (no number prefix) and an "Agent N" badge. Each agent has its own screen.
 """
 
 
 def render_agents_prd_section(specs: List[Dict[str, Any]]) -> str:
-    lines = ["## AI Agents", "", "One AI agent per Dashboard KPI. Each agent has its own screen listed under the **AI Agents** sidebar group.", ""]
+    named = bool(specs and specs[0].get("named"))
+    intro = (
+        "Agents named in the requirement. Each agent has its own screen listed under the **AI Agents** sidebar group. Dashboard KPIs stay on the Dashboard."
+        if named
+        else "One AI agent per Dashboard KPI. Each agent has its own screen listed under the **AI Agents** sidebar group."
+    )
+    lines = ["## AI Agents", "", intro, ""]
     for s in specs:
         core = s["core"]
-        kpi = s["kpi"]["label"]
+        focus = s["kpi"]["label"]
         lines += [
             f"### {s['order']}. {s['name']}",
-            f"- **KPI:** {kpi}",
             f"- **Purpose:** {s['objective']}",
-            f"- **Metrics:** {kpi}; Average and peak of the underlying measure; Top contributing category",
-            f"- **Charts:** Bar chart: {core} by category; Donut chart: {core} by second dimension; Line chart: {core} Trend (when a date/month field exists)",
-            "- **Data fields:** measure, category, secondary dimension and date columns that back this KPI",
-            "",
         ]
+        if named:
+            lines += [
+                f"- **Findings:** {focus}",
+                f"- **Metrics:** {focus} count; Share of records; Top affected group",
+                f"- **Charts:** Bar chart: {focus} by group; Donut chart: {focus} share; Line chart: {focus} Trend (when a date/month field exists)",
+                f"- **Table:** Records that match this agent's finding",
+                "- **Data fields:** columns that identify the finding, the affected group, and the date",
+                "",
+            ]
+        else:
+            lines += [
+                f"- **KPI:** {focus}",
+                f"- **Metrics:** {focus}; Average and peak of the underlying measure; Top contributing category",
+                f"- **Charts:** Bar chart: {core} by category; Donut chart: {core} by second dimension; Line chart: {core} Trend (when a date/month field exists)",
+                "- **Data fields:** measure, category, secondary dimension and date columns that back this KPI",
+                "",
+            ]
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -265,21 +376,37 @@ def has_agents_section(prd: str) -> bool:
     return bool(re.search(r"(?im)^#{1,4}\s*(?:\d+[\.\)]\s*)?(?:ai\s+)?(?:kpi\s+)?agents?\b", prd or ""))
 
 
-def ensure_agents_section(prd: str, requirement: str = "") -> str:
-    """Guarantee the PRD has an 'AI Agents' section derived from the KPI list (idempotent)."""
+def _upsert_agents_section(prd: str, section: str) -> str:
     text = prd or ""
-    if not text.strip() or has_agents_section(text):
+    m = re.search(r"(?im)^##\s+(?:\d+[\.\)]\s*)?(?:ai\s+)?(?:kpi\s+)?agents?\b", text)
+    if m:
+        rest = text[m.end() :]
+        nxt = re.search(r"(?m)^##\s+\S", rest)
+        end = m.end() + (nxt.start() if nxt else len(rest))
+        return text[: m.start()].rstrip() + "\n\n" + section + "\n" + text[end:].lstrip()
+    m = re.search(r"(?im)^##\s+(?:\d+[\.\)]\s*)?(functional requirements|non-functional requirements)\b", text)
+    if m:
+        return text[: m.start()].rstrip() + "\n\n" + section + "\n" + text[m.start() :]
+    return text.rstrip() + "\n\n" + section
+
+
+def ensure_agents_section(prd: str, requirement: str = "") -> str:
+    """Write the AI Agents section from named agents, or from Dashboard KPIs when none were named."""
+    text = prd or ""
+    if not text.strip():
         return text
     if is_ecommerce_storefront_prompt(requirement, ""):
+        return text
+    named = declared_agents(requirement, "")
+    if not named and has_agents_section(text):
         return text
     specs = derive_agent_specs(None, requirement=requirement, prd=text)
     if not specs:
         return text
     section = render_agents_prd_section(specs)
-    m = re.search(r"(?im)^##\s+(?:\d+[\.\)]\s*)?(functional requirements|non-functional requirements)\b", text)
-    if m:
-        return text[: m.start()].rstrip() + "\n\n" + section + "\n" + text[m.start() :]
-    return text.rstrip() + "\n\n" + section
+    if named or not has_agents_section(text):
+        return _upsert_agents_section(text, section)
+    return text
 
 
 # --------------------------------------------------------------------------- derivation
@@ -342,7 +469,10 @@ def derive_agent_specs(
     prd: str = "",
     labels: Optional[List[str]] = None,
 ) -> List[Dict[str, Any]]:
-    """Ordered AgentSpec dicts — one per Dashboard KPI (capped)."""
+    """Ordered AgentSpec dicts — named agents from the prompt, otherwise one per Dashboard KPI."""
+    named = [] if labels is not None else declared_agents(requirement, prd)
+    if named:
+        return _specs_from_named_agents(named)
     kpis: List[Dict[str, str]] = []
     if defn is not None:
         kpis = _dashboard_kpis(defn)
@@ -429,6 +559,62 @@ def derive_agent_specs(
                 },
                 "objective": (pa or {}).get("purpose")
                 or f"Monitors {kpi['label']} and explains what drives it across categories and over time.",
+                "named": False,
+            }
+        )
+    return specs
+
+
+def _focus_label(name: str, purpose: str) -> str:
+    blob = f"{name} {purpose}".lower()
+    if re.search(r"insufficient|available stock|below reorder|low stock|shortage|out of stock", blob):
+        return "Insufficient Stock"
+    if re.search(r"purchase order|\bpo\b|arriv\w* late|late|delay", blob) and re.search(
+        r"supplier|vendor|purchase|order|late|delay", blob
+    ):
+        return "Late Purchase Orders"
+    if re.search(r"high.?risk", blob):
+        return "High Risk Materials"
+    words = [w for w in re.findall(r"[A-Za-z0-9]+", purpose or "") if w.lower() not in _STOP_WORDS]
+    if words:
+        return " ".join(w.capitalize() for w in words[:4])
+    return _core_title(name)
+
+
+def _specs_from_named_agents(named: List[Dict[str, str]]) -> List[Dict[str, Any]]:
+    specs: List[Dict[str, Any]] = []
+    used_ids: set = set()
+    total = len(named)
+    for i, agent in enumerate(named, start=1):
+        name = _title_agent_name(agent.get("name") or f"Agent {i}")
+        purpose = (agent.get("purpose") or "").strip()
+        focus = _focus_label(name, purpose)
+        sid = slugify(_core_title(name))
+        base_id = sid
+        n = 2
+        while sid in used_ids:
+            sid = f"{base_id}_{n}"
+            n += 1
+        used_ids.add(sid)
+        specs.append(
+            {
+                "id": sid,
+                "order": i,
+                "total": total,
+                "name": name,
+                "core": _core_title(name),
+                "badge": f"Agent {i}",
+                "pageId": f"{AGENT_PAGE_PREFIX}{sid}",
+                "path": f"/agents/{sid.replace('_', '-')}",
+                "eventId": f"{AGENT_EVENT_PREFIX}{i}_{sid}",
+                "kpi": {
+                    "label": focus,
+                    "valueKey": slugify(focus),
+                    "sourcePageId": "dashboard",
+                    "dataKey": "",
+                },
+                "objective": purpose or f"{name} reviews {focus.lower()} in the uploaded records.",
+                "named": True,
             }
         )
     return specs
@@ -566,7 +752,7 @@ INTENT_COUNT = "count"
 INTENT_AVERAGE = "average"
 
 _ENTITY_DIM = re.compile(
-    r"plant|warehouse|vendor_name|supplier_name|carrier|hub|region|department|team|"
+    r"plant|warehouse|vendor_name|vendor|supplier_name|supplier|carrier|hub|region|department|team|"
     r"location|site|store|branch|city|origin|destination|customer(?!_name)",
     re.I,
 )
@@ -622,9 +808,47 @@ def _condition_mask(label: str, rows: List[Dict[str, Any]]) -> List[bool]:
     def col(*names: str) -> str:
         for n in names:
             for f in fields:
-                if f.lower() == n or n in f.lower():
+                fl = f.lower()
+                if fl == n or n in fl:
                     return f
         return ""
+
+    # Named-agent responsibilities are checked before the generic KPI phrases.
+    if re.search(r"high.?risk", lab):
+        risk = col("shortage_risk", "risk_level", "risk", "delay_risk")
+        if risk:
+            return ["high" in str(r.get(risk) or "").lower() for r in rows]
+    if re.search(r"insufficient|available stock|low stock|below|under|reorder|short", lab):
+        on_hand = col("quantity_on_hand", "available_stock", "on_hand", "stock_qty", "qty")
+        reorder = col("reorder_point", "reorder_level", "min_stock", "reorder")
+        if on_hand and reorder:
+            return [
+                (_num(r.get(on_hand)) or 0) < (_num(r.get(reorder)) or 0)
+                for r in rows
+            ]
+        cover = col("days_of_cover")
+        if cover:
+            return [(_num(r.get(cover)) or 0) < 14 for r in rows]
+    if re.search(r"late|delay|arriv|purchase order|\bpo\b", lab) and not re.search(r"average|avg|mean|rate", lab):
+        delay_days = col("delay_days")
+        if delay_days:
+            status = col("po_status", "order_status")
+            return [
+                (_num(r.get(delay_days)) or 0) > 0
+                and (not status or str(r.get(status) or "").lower() not in ("closed", "received", "cancelled", "canceled"))
+                for r in rows
+            ]
+        status = col("po_status", "order_status")
+        if status:
+            hits = [
+                any(w in str(r.get(status) or "").lower() for w in ("late", "delayed", "overdue", "at risk"))
+                for r in rows
+            ]
+            if any(hits):
+                return hits
+        late = col("late_deliveries", "orders_delayed")
+        if late:
+            return [(_num(r.get(late)) or 0) > 0 for r in rows]
 
     if re.search(r"below|under|reorder|short", lab):
         on_hand = col("quantity_on_hand", "on_hand", "qty", "stock_qty")
@@ -711,18 +935,44 @@ def _score_dimension(dim: str, rows: List[Dict[str, Any]], *, prefer: str) -> fl
     return score
 
 
+def _dimension_hint_boost(dim: str, hint: str) -> float:
+    blob = (hint or "").lower()
+    name = (dim or "").lower()
+    if not blob or not name:
+        return 0.0
+    if re.search(r"supplier|vendor|purchase|late|delay", blob) and re.search(r"supplier|vendor|carrier", name):
+        return 45.0
+    if re.search(r"stock|inventory|warehouse|material|shortage", blob) and re.search(r"warehouse|plant|category|material", name):
+        return 24.0
+    if re.search(r"risk|production", blob) and re.search(r"category|production_status|warehouse", name):
+        return 28.0
+    if re.search(r"risk|production", blob) and re.search(r"po_status|po_number", name):
+        return -20.0
+    tokens = [t for t in re.findall(r"[a-z]{4,}", blob) if t not in {"agent", "detect", "classifies", "identifies"}]
+    if any(t in name for t in tokens):
+        return 12.0
+    return 0.0
+
+
 def _pick_dimensions(
-    rows: List[Dict[str, Any]], cats: List[str], *, order: int = 1
+    rows: List[Dict[str, Any]], cats: List[str], *, order: int = 1, hint: str = ""
 ) -> Tuple[str, str]:
     """Return (entity_dim for bar, share_dim for donut)."""
     if not cats:
         return "", ""
-    entity_ranked = sorted(cats, key=lambda c: -_score_dimension(c, rows, prefer="entity"))
-    share_ranked = sorted(cats, key=lambda c: -_score_dimension(c, rows, prefer="share"))
-    # When the top two entity scores are close, rotate so agents don't all use the same bar dim
-    if len(entity_ranked) > 1 and order > 1:
-        s0 = _score_dimension(entity_ranked[0], rows, prefer="entity")
-        s1 = _score_dimension(entity_ranked[1], rows, prefer="entity")
+    def entity_score(c: str) -> float:
+        return _score_dimension(c, rows, prefer="entity") + _dimension_hint_boost(c, hint)
+
+    def share_score(c: str) -> float:
+        return _score_dimension(c, rows, prefer="share") + _dimension_hint_boost(c, hint)
+
+    entity_ranked = sorted(cats, key=lambda c: -entity_score(c))
+    share_ranked = sorted(cats, key=lambda c: -share_score(c))
+    # Named agents keep the dimension that matches the responsibility.
+    # KPI agents rotate when the top two scores are close, so screens are not identical.
+    if not hint and len(entity_ranked) > 1 and order > 1:
+        s0 = entity_score(entity_ranked[0])
+        s1 = entity_score(entity_ranked[1])
         if s0 - s1 <= 8:
             entity_ranked = entity_ranked[1:] + entity_ranked[:1]
     dim1 = entity_ranked[0] if entity_ranked and _score_dimension(entity_ranked[0], rows, prefer="entity") > -20 else ""
@@ -852,23 +1102,47 @@ class AgentBuild:
         self.charts_meta: List[Dict[str, str]] = []
 
     # stage: bind --------------------------------------------------------------
+    def _focus_blob(self) -> str:
+        kpi = self.spec["kpi"]
+        return " ".join(
+            str(x)
+            for x in (
+                self.spec.get("name"),
+                self.spec.get("objective"),
+                kpi.get("label"),
+                kpi.get("valueKey"),
+            )
+            if x
+        )
+
     def bind(self) -> str:
         kpi = self.spec["kpi"]
+        named = bool(self.spec.get("named"))
+        blob = self._focus_blob() if named else kpi["label"]
         if self.rows:
-            self.measure = _pick_measure(kpi["label"], kpi["valueKey"], self.rows, self.roles)
-            self.intent = _kpi_intent(kpi["label"], kpi["valueKey"], self.measure)
-            if self.intent == INTENT_COUNT:
-                self.mask = _condition_mask(kpi["label"], self.rows)
-                self.mode = "sum"  # charts use counts
-                self.measure = self.measure  # may still help labels; aggregation uses mask
-            elif self.intent in (INTENT_RATE, INTENT_AVERAGE):
-                self.mode = "mean"
+            self.measure = _pick_measure(blob, kpi["valueKey"], self.rows, self.roles)
+            if named:
+                self.mask = _condition_mask(blob, self.rows)
+                self.intent = INTENT_COUNT
+                self.mode = "sum"
             else:
-                self.mode = _agg_mode(self.measure, kpi["label"])
+                self.intent = _kpi_intent(kpi["label"], kpi["valueKey"], self.measure)
+                if self.intent == INTENT_COUNT:
+                    self.mask = _condition_mask(kpi["label"], self.rows)
+                    self.mode = "sum"  # charts use counts
+                    self.measure = self.measure  # may still help labels; aggregation uses mask
+                elif self.intent in (INTENT_RATE, INTENT_AVERAGE):
+                    self.mode = "mean"
+                else:
+                    self.mode = _agg_mode(self.measure, kpi["label"])
             cats = list(self.roles["categorical"])
-            self.dim1, self.dim2 = _pick_dimensions(self.rows, cats, order=int(self.spec["order"]))
+            self.dim1, self.dim2 = _pick_dimensions(
+                self.rows, cats, order=int(self.spec["order"]), hint=blob if named else ""
+            )
             self.time = self.roles["time"][0] if self.roles["time"] else ""
         bits = [b for b in (self.intent, self.measure, self.dim1, self.dim2, self.time) if b]
+        if named:
+            return "Bound to " + ", ".join(bits) if bits else "No matching columns — using the agent responsibility"
         return "Bound to " + ", ".join(bits) if bits else "No row-level columns — using Dashboard values"
 
     def _dashboard_value(self) -> Any:
@@ -909,7 +1183,7 @@ class AgentBuild:
         spec = self.spec
         kpi = spec["kpi"]
         sid = spec["id"]
-        dash_value = self._dashboard_value()
+        dash_value = None if spec.get("named") else self._dashboard_value()
         if dash_value in (None, "", "—"):
             dash_value = self._recompute_primary()
         pk = f"{sid}_primary"
@@ -944,6 +1218,18 @@ class AgentBuild:
                         {"label": f"Top {_humanize(self.dim1)}", "valueKey": f"{sid}_top", "color": "warning"}
                     )
                     bundle[f"{sid}_top"] = top[0]["name"]
+            if spec.get("named") and re.search(r"production", self._focus_blob(), re.I):
+                prod = next((f for f in self.rows[0] if "production" in f.lower()), "")
+                if prod:
+                    affected = {
+                        str(r.get(prod)).strip()
+                        for r, ok in zip(self.rows, self.mask)
+                        if ok and str(r.get(prod) or "").strip()
+                    }
+                    cards = cards[:2] + [
+                        {"label": "Affected Production Orders", "valueKey": f"{sid}_orders", "color": "warning"}
+                    ]
+                    bundle[f"{sid}_orders"] = f"{len(affected):,}"
         elif self.intent == INTENT_RATE and self.rows and self.measure and self.dim1:
             grp = _group(self.rows, self.dim1, self.measure, "mean", limit=50)
             if len(grp) >= 2:
@@ -1021,7 +1307,7 @@ class AgentBuild:
         sid = spec["id"]
         blocks: List[Dict[str, Any]] = []
         data: Dict[str, Any] = {}
-        core = spec["core"]
+        core = spec["kpi"]["label"] if spec.get("named") else spec["core"]
         use_count = self.intent == INTENT_COUNT and self.mask
         series_name = (
             "Count"
@@ -1081,6 +1367,22 @@ class AgentBuild:
                         pie_dim = self.time
                         grp2 = periods
                         pie_title = f"{core} Share by Period"
+            if len([g for g in grp2 if g["value"] > 0]) < 2:
+                hint = self._focus_blob() if spec.get("named") else ""
+                alts = sorted(
+                    [c for c in (self.roles.get("categorical") or []) if c not in (pie_dim, self.dim1)],
+                    key=lambda c: -(
+                        _score_dimension(c, self.rows, prefer="share") + _dimension_hint_boost(c, hint)
+                    ),
+                )
+                for alt in alts:
+                    alt_grp = _group_count(self.rows, alt, self.mask, limit=8) if use_count else _group(
+                        self.rows, alt, self.measure, self.mode, limit=8
+                    )
+                    if len([g for g in alt_grp if g["value"] > 0]) >= 2:
+                        pie_dim, grp2 = alt, alt_grp
+                        pie_title = f"{core} Share by {_humanize(pie_dim)}"
+                        break
             if pie_dim and len([g for g in grp2 if g["value"] > 0]) >= 2:
                 # skip if identical to the bar series
                 bar_key = f"agent_{sid}_by_{slugify(self.dim1)}" if self.dim1 else ""
@@ -1119,9 +1421,54 @@ class AgentBuild:
 
         if not blocks:
             blocks, data = self._borrow_existing_charts()
+        table_block, table_data = self._finding_table()
+        if table_block:
+            blocks.append(table_block)
+            data.update(table_data)
         self.blocks = blocks
         self.data = data
-        return f"{len(blocks)} charts built"
+        charts = sum(1 for b in blocks if b.get("type") != "dataTable")
+        extra = " and a findings table" if table_block else ""
+        return f"{charts} charts built{extra}"
+
+    def _finding_table(self) -> Tuple[Optional[Dict[str, Any]], Dict[str, Any]]:
+        """Affected records for a named agent. KPI agents keep the chart-only screen."""
+        if not self.spec.get("named") or not self.rows:
+            return None, {}
+        mask = self.mask if self.mask and len(self.mask) == len(self.rows) else [True] * len(self.rows)
+        picked = [r for r, ok in zip(self.rows, mask) if ok][:40]
+        if not picked:
+            return None, {}
+        fields = list(self.rows[0].keys())
+        blob = self._focus_blob().lower()
+        preferred: List[str] = []
+
+        def add(pred) -> None:
+            for f in fields:
+                if f not in preferred and pred(f.lower()):
+                    preferred.append(f)
+
+        add(lambda f: bool(re.search(r"^(sku|material|item_name)$", f)))
+        if re.search(r"stock|reorder|insufficient|shortage", blob):
+            add(lambda f: bool(re.search(r"quantity_on_hand|reorder_point|warehouse|shortage_risk", f)))
+        if re.search(r"late|delay|purchase|supplier", blob):
+            add(lambda f: bool(re.search(r"po_number|supplier|vendor|po_status|delay_days", f)))
+        if re.search(r"risk|production", blob):
+            add(lambda f: bool(re.search(r"shortage_risk|risk_level|production_order|production_status", f)))
+        add(lambda f: f in {self.dim1, self.dim2, self.time})
+        columns = preferred[:8] or fields[:6]
+        sid = self.spec["id"]
+        key = f"agent_{sid}_findings"
+        rows = [{c: r.get(c, "") for c in columns} for r in picked]
+        block = {
+            "type": "dataTable",
+            "title": f"{self.spec['kpi']['label']} records",
+            "dataKey": key,
+            "columns": [{"field": c, "header": _humanize(c)} for c in columns],
+            "searchable": True,
+            "emptyMessage": "No matching records",
+        }
+        return block, {key: rows}
 
     def _borrow_existing_charts(self) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
         bag = _bag(self.defn)
@@ -1183,6 +1530,7 @@ class AgentBuild:
             "path": spec["path"],
             "kpi": spec["kpi"],
             "objective": spec["objective"],
+            "named": bool(spec.get("named")),
             "intent": self.intent,
             "measure": self.measure,
             "dimensions": [d for d in (self.dim1, self.dim2) if d],
@@ -1381,7 +1729,7 @@ def _canonical_shell_order(
 
 
 def apply_kpi_agents(defn: Dict[str, Any], *, requirement: str = "", prd: str = "") -> Dict[str, Any]:
-    """Sync, idempotent: add one agent screen per Dashboard KPI. Never raises."""
+    """Sync, idempotent: add one screen per named agent, or per Dashboard KPI. Never raises."""
     try:
         if not isinstance(defn, dict) or not agents_applicable(defn):
             return defn
@@ -1466,7 +1814,12 @@ async def run_kpi_agents_phase(
     async def _one(spec: Dict[str, Any]):
         async with sem:
             await _beat(0.12 * (int(spec["order"]) - 1))
-            await emit(event_payload(spec, "agent_start", f"{spec['name']}: deriving spec from KPI «{spec['kpi']['label']}»", stage="spec", pct=STAGE_PCT["spec"]))
+            start_msg = (
+                f"{spec['name']}: building the screen from «{spec['objective']}»"
+                if spec.get("named")
+                else f"{spec['name']}: deriving spec from KPI «{spec['kpi']['label']}»"
+            )
+            await emit(event_payload(spec, "agent_start", start_msg, stage="spec", pct=STAGE_PCT["spec"]))
             b = AgentBuild(spec, base, rows, roles)
             msg = await asyncio.to_thread(b.bind)
             await _beat()

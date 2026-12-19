@@ -61,9 +61,9 @@ const KpiAgentsPanel = ({ agents, embedded = false }) => {
         >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 8 }}>
                 <div>
-                    <h3 style={{ margin: 0, fontSize: 17, color: '#0f172a' }}>KPI Agents</h3>
+                    <h3 style={{ margin: 0, fontSize: 17, color: '#0f172a' }}>AI Agents</h3>
                     <p style={{ margin: '4px 0 0', fontSize: 13, color: '#64748b' }}>
-                        One agent per Dashboard KPI, built in parallel — {done}/{entries.length} complete
+                        One screen per agent, built in parallel — {done}/{entries.length} complete
                         {building ? ' · building now' : ''}
                     </p>
                 </div>
@@ -103,8 +103,10 @@ const KpiAgentsPanel = ({ agents, embedded = false }) => {
                                 </span>
                                 <strong style={{ fontSize: 14, color: '#0f172a', flex: 1 }}>
                                     {info.agent_name || id}
-                                    {info.kpi ? (
-                                        <span style={{ fontWeight: 400, color: '#64748b' }}> · KPI: {info.kpi}</span>
+                                    {info.objective ? (
+                                        <span style={{ fontWeight: 400, color: '#64748b' }}> · {info.objective}</span>
+                                    ) : info.kpi ? (
+                                        <span style={{ fontWeight: 400, color: '#64748b' }}> · {info.kpi}</span>
                                     ) : null}
                                 </strong>
                                 <span style={{ fontSize: 11, color, fontWeight: 700, textTransform: 'uppercase' }}>

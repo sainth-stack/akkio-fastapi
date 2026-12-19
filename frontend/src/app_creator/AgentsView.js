@@ -141,7 +141,7 @@ const AgentsView = ({
                 <div>
                     <h2 style={{ margin: 0, color: '#333', fontSize: '20px' }}>Production build pipeline</h2>
                     <p style={{ margin: '8px 0 0 0', color: '#666', fontSize: '14px' }}>
-                        Planner → Styling → App Definition → KPI Agents (parallel) → Coding → Integration → Validator
+                        Planner → Styling → App Definition → AI Agents (parallel) → Coding → Integration → Validator
                     </p>
                 </div>
                 {onRegenerate && (

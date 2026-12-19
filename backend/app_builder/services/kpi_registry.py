@@ -59,7 +59,9 @@ def extract_formal_kpi_labels(
         if ":" in label and not label.lower().startswith("http"):
             label = label.split(":")[-1].strip()
         # Reject prompt sentences accidentally pulled into the KPI list.
-        if len(label.split()) > 8 or re.search(r"\b(with|including|screens?|application)\b", label, re.I):
+        if re.match(r"^(line|bar|donut|pie)\s+chart\b", label, re.I) or re.search(r"\btrend\b", label, re.I):
+            return
+        if len(label.split()) > 8 or re.search(r"\b(with|including|screens?|application|agent)\b", label, re.I):
             return
         key = label.lower()
         if 2 < len(label) < 80 and key not in seen:
@@ -77,7 +79,7 @@ def extract_formal_kpi_labels(
 
     req = requirement or ""
     m = re.search(
-        r"(?is)(?:dashboard\s+)?kpis?\s*:?\s*\n((?:\s*[-*•].+\n?)+)",
+        r"(?is)(?:dashboard\s+)?kpis?\s*:?\s*\n((?:[ \t]*[-*•][^\n]+\n?)+)",
         req,
     )
     if m:
@@ -99,6 +101,17 @@ def extract_formal_kpi_labels(
             if re.search(r"\btrend\b", clean, re.I):
                 continue
             add(clean)
+
+    # Same line: "Dashboard KPIs: Total Inventory Value, Low Stock Items, High Risk Materials"
+    inline = re.search(r"(?im)^(?:.*\b)?(?:dashboard\s+)?kpis?\s*:\s*(\S[^\n]*)$", req)
+    if inline:
+        chunk = inline.group(1).strip()
+        if chunk and not chunk.startswith(("-", "*", "•")):
+            for part in re.split(r"\s*,\s*|\s*;\s*", chunk):
+                clean = re.split(r"\s+[—\-–]\s+", part.strip(), maxsplit=1)[0].strip()
+                clean = re.sub(r"^\d+[\.\)]\s*", "", clean).strip()
+                if clean:
+                    add(clean)
 
     return labels[:8]
 
