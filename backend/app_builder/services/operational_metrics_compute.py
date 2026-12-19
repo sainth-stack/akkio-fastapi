@@ -148,8 +148,8 @@ def _compute_kpi_value(label: str, value_key: str, rows: List[Dict[str, Any]]) -
     if re.search(r"reorder|below", lab) or "low_stock" in lab:
         below = 0
         for r in rows:
-            on_hand = _num(r.get("quantity_on_hand")) or _num(r.get("on_hand")) or 0
-            reorder = _num(r.get("reorder_point")) or _num(r.get("min_stock")) or 0
+            on_hand = _num(r.get("quantity_on_hand")) or _num(r.get("stock_qty")) or _num(r.get("on_hand")) or 0
+            reorder = _num(r.get("reorder_point")) or _num(r.get("reorder_level")) or _num(r.get("min_stock")) or 0
             if on_hand is not None and reorder is not None and on_hand < reorder:
                 below += 1
         return _fmt_count(below)
@@ -186,6 +186,13 @@ def _compute_kpi_value(label: str, value_key: str, rows: List[Dict[str, Any]]) -
             cost = _num(r.get("unit_cost")) or _num(r.get("unit_cost_inr")) or _num(r.get("unit_price")) or 0
             total += qty * cost
         if total:
+            inr = any(re.search(r"inr", str(k), re.I) for k in (rows[0] or {}))
+            if inr:
+                if total >= 10_000_000:
+                    return f"₹{total / 10_000_000:.2f}Cr"
+                if total >= 100_000:
+                    return f"₹{total / 100_000:.2f}L"
+                return f"₹{total:,.0f}"
             if total >= 1_000_000:
                 return f"${total / 1_000_000:.2f}M"
             return f"${total:,.0f}"
@@ -412,6 +419,13 @@ def _compute_kpi_value(label: str, value_key: str, rows: List[Dict[str, Any]]) -
             risk = str(r.get("risk_level") or r.get("shortage_risk") or r.get("risk") or r.get("delay_risk") or "").lower()
             if "high" in risk:
                 high += 1
+            elif not risk:
+                on_hand = _num(r.get("quantity_on_hand")) or _num(r.get("stock_qty")) or _num(r.get("on_hand"))
+                reorder = _num(r.get("reorder_point")) or _num(r.get("reorder_level")) or _num(r.get("min_stock"))
+                lead = _num(r.get("lead_time_days")) or _num(r.get("lead_time"))
+                short = on_hand is not None and reorder is not None and on_hand < reorder
+                if short or (lead is not None and lead >= 14):
+                    high += 1
                 vid = r.get("vendor_id") or r.get("supplier_id") or r.get("vendor_name") or r.get("supplier_name")
                 if vid:
                     high_ids.add(str(vid))
@@ -728,6 +742,41 @@ def _series_numeric_value(group: List[Dict[str, Any]], src: str) -> float:
         return 0.0
     if src == _COUNT_METRIC:
         return float(len(group))
+    if src == "low_stock_count":
+        hits = 0
+        for row in group:
+            on_hand = _num(row.get("quantity_on_hand")) or _num(row.get("stock_qty")) or _num(row.get("on_hand"))
+            reorder = _num(row.get("reorder_point")) or _num(row.get("reorder_level")) or _num(row.get("min_stock"))
+            if on_hand is not None and reorder is not None and on_hand < reorder:
+                hits += 1
+        return float(hits)
+    if src == "high_risk_count":
+        hits = 0
+        for row in group:
+            risk = str(row.get("risk_level") or row.get("shortage_risk") or row.get("delay_risk") or "").lower()
+            if "high" in risk:
+                hits += 1
+                continue
+            if risk:
+                continue
+            on_hand = _num(row.get("quantity_on_hand")) or _num(row.get("stock_qty")) or _num(row.get("on_hand"))
+            reorder = _num(row.get("reorder_point")) or _num(row.get("reorder_level")) or _num(row.get("min_stock"))
+            lead = _num(row.get("lead_time_days")) or _num(row.get("lead_time"))
+            short = on_hand is not None and reorder is not None and on_hand < reorder
+            if short or (lead is not None and lead >= 14):
+                hits += 1
+        return float(hits)
+    if src == "inventory_value":
+        total = 0.0
+        for row in group:
+            explicit = _num(row.get("inventory_value_inr")) or _num(row.get("inventory_value"))
+            if explicit is not None:
+                total += explicit
+                continue
+            qty = _num(row.get("quantity_on_hand")) or _num(row.get("stock_qty")) or _num(row.get("on_hand")) or 0
+            cost = _num(row.get("unit_cost_inr")) or _num(row.get("unit_cost")) or _num(row.get("unit_price")) or 0
+            total += qty * cost
+        return round(total, 2)
     nums = [_num(g.get(src)) for g in group]
     nums = [n for n in nums if n is not None]
     if not nums:
@@ -806,6 +855,8 @@ def _series_source_map(block: Dict[str, Any], sample: Dict[str, Any]) -> Dict[st
             src = _BENCHMARK_METRIC
         elif sk in ("value", "actual") or name in ("value", "actual"):
             src = _metric_from_title(title, sample) or _best_measure(sample, title) or _first_row_key(sample, [sk, _slug(sk)])
+        elif sk in ("low_stock_count", "high_risk_count", "inventory_value"):
+            src = sk
         elif sk in sample:
             src = sk
         else:
@@ -1299,6 +1350,19 @@ def recompute_derived_data(defn: Dict[str, Any]) -> Dict[str, Any]:
                 if not series_keys:
                     series_keys = ["value"]
                 smap = _series_source_map(block, sample)
+                title_for_series = str(block.get("title") or "").lower()
+                if "low stock" in title_for_series or "below reorder" in title_for_series:
+                    series_keys = ["low_stock_count"]
+                    smap = {"low_stock_count": "low_stock_count"}
+                    block["series"] = [{"dataKey": "low_stock_count", "name": "Low Stock Items"}]
+                elif "high risk" in title_for_series:
+                    series_keys = ["high_risk_count"]
+                    smap = {"high_risk_count": "high_risk_count"}
+                    block["series"] = [{"dataKey": "high_risk_count", "name": "High Risk Materials"}]
+                elif "inventory value" in title_for_series and "inventory_value_inr" not in sample and "inventory_value" not in sample:
+                    series_keys = ["inventory_value"]
+                    smap = {"inventory_value": "inventory_value"}
+                    block["series"] = [{"dataKey": "inventory_value", "name": "Inventory Value"}]
                 if re.search(r"\bcount\b", str(block.get("title") or ""), re.I):
                     smap = {key: _COUNT_METRIC for key in series_keys}
                 x_field = _chart_x_field(block, sample)

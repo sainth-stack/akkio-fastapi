@@ -419,9 +419,62 @@ class NamedAgentScreenTests(unittest.TestCase):
         self.assertEqual(list(risk.values())[0], "2")
         self.assertTrue(all(r["shortage_risk"] == "High" for r in tables["Risk Agent"]))
         self.assertNotEqual(
-            [r["sku"] for r in tables["Inventory Agent"]],
-            [r["sku"] for r in tables["Risk Agent"]],
+            [r.get("sku") or r.get("material") for r in tables["Inventory Agent"]],
+            [r.get("sku") or r.get("material") for r in tables["Risk Agent"]],
         )
+
+    def test_stock_qty_upload_builds_different_agent_screens(self):
+        rows = [
+            {"date": "2026-01-05", "material": "Steel Sheets", "category": "Raw Material", "stock_qty": 1200, "reorder_level": 500, "lead_time_days": 7, "warehouse": "WH-01"},
+            {"date": "2026-02-10", "material": "Copper Wire", "category": "Raw Material", "stock_qty": 350, "reorder_level": 400, "lead_time_days": 12, "warehouse": "WH-02"},
+            {"date": "2026-04-12", "material": "Hydraulic Pumps", "category": "Components", "stock_qty": 150, "reorder_level": 100, "lead_time_days": 18, "warehouse": "WH-03"},
+            {"date": "2026-05-20", "material": "Bearings", "category": "Components", "stock_qty": 90, "reorder_level": 150, "lead_time_days": 10, "warehouse": "WH-02"},
+            {"date": "2026-08-14", "material": "Lubricant Oil", "category": "Consumables", "stock_qty": 75, "reorder_level": 100, "lead_time_days": 5, "warehouse": "WH-02"},
+            {"date": "2026-09-09", "material": "Electric Motors", "category": "Components", "stock_qty": 45, "reorder_level": 50, "lead_time_days": 21, "warehouse": "WH-03"},
+        ]
+        defn = {
+            "meta": {"appName": "Supply", "domain": "manufacturing", "requirement": NAMED_REQ},
+            "navigation": [{"label": "Dashboard", "path": "/", "pageId": "dashboard"}],
+            "pages": [{"id": "dashboard", "title": "Dashboard", "blocks": []}],
+            "data": {"source_uploaded_template": rows},
+        }
+        out = apply_kpi_agents(defn, requirement=NAMED_REQ)
+        pages = {a["name"]: next(p for p in out["pages"] if p["id"] == a["pageId"]) for a in out["meta"]["agents"]}
+        titles = {
+            name: [b.get("title") for b in page["blocks"] if b.get("type") != "kpiRow"]
+            for name, page in pages.items()
+        }
+        self.assertNotEqual(titles["Inventory Agent"], titles["Supplier Agent"])
+        self.assertNotEqual(titles["Supplier Agent"], titles["Risk Agent"])
+        self.assertIn("Shortage Units by Warehouse", titles["Inventory Agent"])
+        self.assertTrue(any("Lead Time" in str(t) for t in titles["Supplier Agent"]))
+        self.assertIn("Risk Reason Share", titles["Risk Agent"])
+
+        def table(name):
+            block = next(b for b in pages[name]["blocks"] if b["type"] == "dataTable")
+            return out["data"][block["dataKey"]], [c["field"] for c in block["columns"]]
+
+        inv_rows, inv_cols = table("Inventory Agent")
+        sup_rows, sup_cols = table("Supplier Agent")
+        risk_rows, risk_cols = table("Risk Agent")
+        self.assertEqual(len(inv_rows), 4)
+        self.assertIn("stock_qty", inv_cols)
+        self.assertIn("reorder_level", inv_cols)
+        self.assertIn("shortage_qty", inv_cols)
+        self.assertEqual(len(sup_rows), 4)
+        self.assertLess(len(sup_rows), len(rows))
+        self.assertIn("lead_time_days", sup_cols)
+        self.assertTrue(all(int(r["lead_time_days"]) >= 10 for r in sup_rows))
+        self.assertEqual(len(risk_rows), 5)
+        self.assertIn("risk_reason", risk_cols)
+        self.assertNotEqual([r["material"] for r in inv_rows], [r["material"] for r in risk_rows])
+        cards = {
+            name: [c["label"] for c in pages[name]["blocks"][0]["items"]]
+            for name in pages
+        }
+        self.assertEqual(cards["Inventory Agent"][0], "Insufficient Stock")
+        self.assertEqual(cards["Supplier Agent"][0], "Long Lead Time Items")
+        self.assertIn("Below Reorder", cards["Risk Agent"])
 
     def test_agent_lines_are_not_app_screens(self):
         from app_builder.services.app_definition_generator import extract_screens_from_plan

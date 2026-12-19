@@ -110,6 +110,28 @@ def _humanize(field: str) -> str:
     return _UNIT_TAIL.sub("", text) or text
 
 
+def _norm_key(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", str(text or "").lower()).strip("_")
+
+
+def _find_col(fields: List[str], *aliases: str) -> str:
+    """Match a column by normalized header, including 'Stock Qty' → stock_qty."""
+    norms = {_norm_key(f): f for f in fields}
+    for alias in aliases:
+        key = _norm_key(alias)
+        if key in norms:
+            return norms[key]
+    for alias in aliases:
+        key = _norm_key(alias)
+        if not key:
+            continue
+        for field in fields:
+            tokens = _norm_key(field).split("_")
+            if key in tokens or _norm_key(field).endswith("_" + key):
+                return field
+    return ""
+
+
 def _fmt_money(n: float, prefix: str) -> str:
     a = abs(n)
     if prefix == "₹":
@@ -806,26 +828,44 @@ def _condition_mask(label: str, rows: List[Dict[str, Any]]) -> List[bool]:
     fields = list(rows[0].keys())
 
     def col(*names: str) -> str:
-        for n in names:
-            for f in fields:
-                fl = f.lower()
-                if fl == n or n in fl:
-                    return f
-        return ""
+        return _find_col(fields, *names)
+
+    def stock_short() -> Optional[List[bool]]:
+        on_hand = col("quantity_on_hand", "stock_qty", "available_stock", "on_hand", "qty")
+        reorder = col("reorder_point", "reorder_level", "min_stock", "reorder")
+        if on_hand and reorder:
+            return [(_num(r.get(on_hand)) or 0) < (_num(r.get(reorder)) or 0) for r in rows]
+        return None
+
+    def long_lead() -> Optional[List[bool]]:
+        lead = col("lead_time_days", "lead_time")
+        if not lead:
+            return None
+        nums = [v for v in (_num(r.get(lead)) for r in rows) if v is not None]
+        if not nums:
+            return None
+        # A lead time of 10+ days is late when the sheet also has shorter replenishment.
+        if max(nums) >= 10 and min(nums) < 10:
+            return [(_num(r.get(lead)) or 0) >= 10 for r in rows]
+        ordered = sorted(nums)
+        median = ordered[len(ordered) // 2]
+        return [(_num(r.get(lead)) or 0) > median for r in rows]
 
     # Named-agent responsibilities are checked before the generic KPI phrases.
     if re.search(r"high.?risk", lab):
-        risk = col("shortage_risk", "risk_level", "risk", "delay_risk")
+        risk = col("shortage_risk", "risk_level", "delay_risk")
         if risk:
             return ["high" in str(r.get(risk) or "").lower() for r in rows]
+        short = stock_short()
+        lead = col("lead_time_days", "lead_time")
+        if short or lead:
+            long_mask = [(_num(r.get(lead)) or 0) >= 14 for r in rows] if lead else [False] * len(rows)
+            short_mask = short or [False] * len(rows)
+            return [a or b for a, b in zip(short_mask, long_mask)]
     if re.search(r"insufficient|available stock|low stock|below|under|reorder|short", lab):
-        on_hand = col("quantity_on_hand", "available_stock", "on_hand", "stock_qty", "qty")
-        reorder = col("reorder_point", "reorder_level", "min_stock", "reorder")
-        if on_hand and reorder:
-            return [
-                (_num(r.get(on_hand)) or 0) < (_num(r.get(reorder)) or 0)
-                for r in rows
-            ]
+        short = stock_short()
+        if short is not None:
+            return short
         cover = col("days_of_cover")
         if cover:
             return [(_num(r.get(cover)) or 0) < 14 for r in rows]
@@ -849,17 +889,16 @@ def _condition_mask(label: str, rows: List[Dict[str, Any]]) -> List[bool]:
         late = col("late_deliveries", "orders_delayed")
         if late:
             return [(_num(r.get(late)) or 0) > 0 for r in rows]
+        derived = long_lead()
+        if derived is not None:
+            return derived
 
     if re.search(r"below|under|reorder|short", lab):
-        on_hand = col("quantity_on_hand", "on_hand", "qty", "stock_qty")
-        reorder = col("reorder_point", "min_stock", "reorder")
-        if on_hand and reorder:
-            return [
-                (_num(r.get(on_hand)) or 0) < (_num(r.get(reorder)) or 0)
-                for r in rows
-            ]
+        short = stock_short()
+        if short is not None:
+            return short
     if re.search(r"high.?risk", lab):
-        risk = col("risk_level", "risk", "delay_risk", "shortage_risk")
+        risk = col("risk_level", "delay_risk", "shortage_risk")
         if risk:
             return ["high" in str(r.get(risk) or "").lower() for r in rows]
     if re.search(r"\bopen\b", lab):
@@ -885,6 +924,31 @@ def _condition_mask(label: str, rows: List[Dict[str, Any]]) -> List[bool]:
         if risk:
             return ["high" in str(r.get(risk) or "").lower() for r in rows]
     return [True] * len(rows)  # fallback: all rows (caller still uses count)
+
+
+def _named_kind(blob: str) -> str:
+    low = (blob or "").lower()
+    if re.search(r"high.?risk|production order", low):
+        return "risk"
+    if re.search(r"late|delay|purchase order|arriv", low):
+        return "late"
+    if re.search(r"insufficient|available stock|reorder|low stock|shortage", low):
+        return "stock"
+    return "generic"
+
+
+def _stock_pair(rows: List[Dict[str, Any]]) -> Tuple[str, str]:
+    if not rows:
+        return "", ""
+    fields = list(rows[0].keys())
+    return (
+        _find_col(fields, "quantity_on_hand", "stock_qty", "on_hand", "qty"),
+        _find_col(fields, "reorder_point", "reorder_level", "min_stock", "reorder"),
+    )
+
+
+def _shortage_units(row: Dict[str, Any], on_hand: str, reorder: str) -> float:
+    return max(0.0, (_num(row.get(reorder)) or 0) - (_num(row.get(on_hand)) or 0))
 
 
 def _dim_cardinality(rows: List[Dict[str, Any]], dim: str) -> int:
@@ -1100,6 +1164,8 @@ class AgentBuild:
         self.blocks: List[Dict[str, Any]] = []
         self.data: Dict[str, Any] = {}
         self.charts_meta: List[Dict[str, str]] = []
+        self.finding_kind = ""
+        self.reasons: List[str] = []
 
     # stage: bind --------------------------------------------------------------
     def _focus_blob(self) -> str:
@@ -1122,9 +1188,11 @@ class AgentBuild:
         if self.rows:
             self.measure = _pick_measure(blob, kpi["valueKey"], self.rows, self.roles)
             if named:
+                self.finding_kind = _named_kind(blob)
                 self.mask = _condition_mask(blob, self.rows)
                 self.intent = INTENT_COUNT
                 self.mode = "sum"
+                self.reasons = self._risk_reasons() if self.finding_kind == "risk" else []
             else:
                 self.intent = _kpi_intent(kpi["label"], kpi["valueKey"], self.measure)
                 if self.intent == INTENT_COUNT:
@@ -1183,6 +1251,8 @@ class AgentBuild:
         spec = self.spec
         kpi = spec["kpi"]
         sid = spec["id"]
+        if spec.get("named") and self.rows and self.mask:
+            return self._build_named_cards()
         dash_value = None if spec.get("named") else self._dashboard_value()
         if dash_value in (None, "", "—"):
             dash_value = self._recompute_primary()
@@ -1301,9 +1371,119 @@ class AgentBuild:
         self.kpi_bundle = {k: v for k, v in bundle.items() if k in {c["valueKey"] for c in self.cards}}
         return f"{len(self.cards)} KPI cards computed"
 
+    def _hit_rows(self) -> List[Dict[str, Any]]:
+        if not self.rows:
+            return []
+        mask = self.mask if self.mask and len(self.mask) == len(self.rows) else [True] * len(self.rows)
+        return [r for r, ok in zip(self.rows, mask) if ok]
+
+    def _risk_reasons(self) -> List[str]:
+        if not self.rows:
+            return []
+        fields = list(self.rows[0].keys())
+        risk = _find_col(fields, "shortage_risk", "risk_level", "delay_risk")
+        on_hand, reorder = _stock_pair(self.rows)
+        lead = _find_col(fields, "lead_time_days", "lead_time")
+        reasons = []
+        for row in self.rows:
+            if risk:
+                reasons.append("High" if "high" in str(row.get(risk) or "").lower() else str(row.get(risk) or "Low"))
+                continue
+            short = bool(on_hand and reorder and (_num(row.get(on_hand)) or 0) < (_num(row.get(reorder)) or 0))
+            long_lead = bool(lead and (_num(row.get(lead)) or 0) >= 14)
+            if short and long_lead:
+                reasons.append("Short stock and long lead time")
+            elif short:
+                reasons.append("Below reorder")
+            elif long_lead:
+                reasons.append("Long lead time")
+            else:
+                reasons.append("Normal")
+        return reasons
+
+    def _build_named_cards(self) -> str:
+        spec = self.spec
+        sid = spec["id"]
+        hits = self._hit_rows()
+        fields = list(self.rows[0].keys())
+        cards: List[Dict[str, Any]] = []
+        bundle: Dict[str, Any] = {}
+        kind = self.finding_kind or _named_kind(self._focus_blob())
+
+        if kind == "stock":
+            on_hand, reorder = _stock_pair(self.rows)
+            units = sum(_shortage_units(r, on_hand, reorder) for r in hits) if on_hand and reorder else 0
+            cards = [
+                {"label": "Insufficient Stock", "valueKey": f"{sid}_primary", "color": "primary"},
+                {"label": "Units Short", "valueKey": f"{sid}_units", "color": "warning"},
+                {"label": "Lowest Stock", "valueKey": f"{sid}_low", "color": "info"},
+            ]
+            bundle[f"{sid}_primary"] = f"{len(hits):,}"
+            bundle[f"{sid}_units"] = _fmt_number(units)
+            if hits and on_hand:
+                lowest = min(hits, key=lambda r: _num(r.get(on_hand)) or 0)
+                name_col = _find_col(fields, "material", "item_name", "sku") or on_hand
+                bundle[f"{sid}_low"] = f"{lowest.get(name_col)} ({_fmt_number(_num(lowest.get(on_hand)) or 0)})"
+            else:
+                bundle[f"{sid}_low"] = "—"
+        elif kind == "late":
+            lead = _find_col(fields, "delay_days", "lead_time_days", "lead_time")
+            derived = not _find_col(fields, "delay_days", "po_number", "po_status", "late_deliveries")
+            primary = "Long Lead Time Items" if derived else "Late Purchase Orders"
+            nums = [v for v in (_num(r.get(lead)) for r in hits) if v is not None] if lead else []
+            name_col = _find_col(fields, "material", "supplier", "vendor_name", "sku")
+            cards = [
+                {"label": primary, "valueKey": f"{sid}_primary", "color": "primary"},
+                {"label": "Average Lead Time" if derived or (lead and "lead" in lead) else "Average Delay", "valueKey": f"{sid}_avg", "color": "warning"},
+                {"label": "Longest Lead Time" if lead and "lead" in lead else "Top Supplier", "valueKey": f"{sid}_top", "color": "info"},
+            ]
+            bundle[f"{sid}_primary"] = f"{len(hits):,}"
+            bundle[f"{sid}_avg"] = f"{(sum(nums) / len(nums)):.1f} days" if nums else "—"
+            if hits and lead:
+                worst = max(hits, key=lambda r: _num(r.get(lead)) or 0)
+                bundle[f"{sid}_top"] = f"{worst.get(name_col) or '—'} ({_fmt_number(_num(worst.get(lead)) or 0)} days)"
+            elif self.dim1:
+                top = _group_count(self.rows, self.dim1, self.mask, limit=1)
+                bundle[f"{sid}_top"] = top[0]["name"] if top else "—"
+            else:
+                bundle[f"{sid}_top"] = "—"
+        else:
+            on_hand, reorder = _stock_pair(self.rows)
+            lead = _find_col(fields, "lead_time_days", "lead_time")
+            short_n = sum(
+                1 for r in hits
+                if on_hand and reorder and (_num(r.get(on_hand)) or 0) < (_num(r.get(reorder)) or 0)
+            )
+            long_n = sum(1 for r in hits if lead and (_num(r.get(lead)) or 0) >= 14)
+            prod = _find_col(fields, "production_order", "production_orders")
+            cards = [
+                {"label": "High Risk Materials", "valueKey": f"{sid}_primary", "color": "primary"},
+                {"label": "Below Reorder", "valueKey": f"{sid}_short", "color": "warning"},
+                {
+                    "label": "Affected Production Orders" if prod else ("Long Lead Time" if lead else "Affected Materials"),
+                    "valueKey": f"{sid}_extra",
+                    "color": "info",
+                },
+            ]
+            bundle[f"{sid}_primary"] = f"{len(hits):,}"
+            bundle[f"{sid}_short"] = f"{short_n:,}"
+            if prod:
+                bundle[f"{sid}_extra"] = f"{len({str(r.get(prod)) for r in hits if r.get(prod)}):,}"
+            elif lead:
+                bundle[f"{sid}_extra"] = f"{long_n:,}"
+            else:
+                name_col = _find_col(fields, "material", "sku")
+                bundle[f"{sid}_extra"] = f"{len({str(r.get(name_col)) for r in hits if name_col and r.get(name_col)}):,}"
+
+        self.cards = cards[:3]
+        self.kpi_bundle = bundle
+        return f"{len(self.cards)} finding cards computed"
+
     # stage: charts ------------------------------------------------------------
     def build_charts(self) -> str:
         spec = self.spec
+        if spec.get("named") and self.rows:
+            return self._build_named_charts()
         sid = spec["id"]
         blocks: List[Dict[str, Any]] = []
         data: Dict[str, Any] = {}
@@ -1431,6 +1611,131 @@ class AgentBuild:
         extra = " and a findings table" if table_block else ""
         return f"{charts} charts built{extra}"
 
+    def _period_series(self, value_fn, *, mode: str = "sum") -> List[Dict[str, Any]]:
+        if not self.rows or not self.time:
+            return []
+        sums: Dict[str, float] = defaultdict(float)
+        counts: Dict[str, int] = defaultdict(int)
+        labels: Dict[str, str] = {}
+        for row in self.rows:
+            if row.get(self.time) in (None, ""):
+                continue
+            sk, lab = _time_bucket(row.get(self.time))
+            labels[sk] = lab
+            counts[sk] += 1
+            sums[sk] += float(value_fn(row) or 0)
+        out = []
+        for sk in sorted(labels):
+            val = sums[sk] / counts[sk] if mode == "mean" and counts[sk] else sums[sk]
+            out.append({"period": labels[sk], "value": round(val, 2)})
+        return out if len(out) >= 2 else []
+
+    def _build_named_charts(self) -> str:
+        spec = self.spec
+        sid = spec["id"]
+        fields = list(self.rows[0].keys())
+        kind = self.finding_kind or _named_kind(self._focus_blob())
+        blocks: List[Dict[str, Any]] = []
+        data: Dict[str, Any] = {}
+        hits = self._hit_rows()
+        warehouse = _find_col(fields, "warehouse", "plant")
+        category = _find_col(fields, "category")
+        material = _find_col(fields, "material", "item_name", "sku")
+        supplier = _find_col(fields, "supplier", "vendor_name", "vendor")
+
+        def add_bar(title: str, rows: List[Dict[str, Any]], dim: str, measure: str, mode: str, series: str) -> None:
+            if not dim or not rows:
+                return
+            grp = _group(rows, dim, measure, mode, limit=10) if measure else _group(rows, dim, "", "sum", limit=10)
+            if len(grp) < 2:
+                return
+            key = f"agent_{sid}_by_{slugify(dim)}"
+            data[key] = grp
+            blocks.append({
+                "type": "barChart",
+                "title": title,
+                "dataKey": key,
+                "xAxisKey": "name",
+                "series": [{"dataKey": "value", "name": series}],
+            })
+            self.charts_meta.append({"type": "bar", "dimension": dim, "measure": measure or "count"})
+
+        def add_pie(title: str, points: List[Dict[str, Any]], dim: str) -> None:
+            if len([p for p in points if p.get("value")]) < 2:
+                return
+            key = f"agent_{sid}_share_{slugify(dim)}"
+            data[key] = points
+            blocks.append({"type": "pieChart", "title": title, "dataKey": key})
+            self.charts_meta.append({"type": "donut", "dimension": dim, "measure": "value"})
+
+        def add_line(title: str, points: List[Dict[str, Any]], series: str) -> None:
+            if len(points) < 2:
+                return
+            key = f"agent_{sid}_trend"
+            data[key] = points
+            blocks.append({
+                "type": "lineChart",
+                "title": title,
+                "dataKey": key,
+                "xAxisKey": "period",
+                "series": [{"dataKey": "value", "name": series}],
+            })
+            self.charts_meta.append({"type": "line", "dimension": self.time, "measure": series})
+
+        if kind == "stock":
+            on_hand, reorder = _stock_pair(self.rows)
+            enriched = []
+            for row in hits:
+                item = dict(row)
+                item["_shortage"] = _shortage_units(row, on_hand, reorder) if on_hand and reorder else 1
+                enriched.append(item)
+            add_bar("Shortage Units by Warehouse", enriched, warehouse or category, "_shortage", "sum", "Units short")
+            if category:
+                add_pie("Shortage Share by Category", _group(enriched, category, "_shortage", "sum", limit=8), category)
+            add_line(
+                "Shortage Units Trend",
+                self._period_series(lambda r: _shortage_units(r, on_hand, reorder) if on_hand and reorder and (_num(r.get(on_hand)) or 0) < (_num(r.get(reorder)) or 0) else 0),
+                "Units short",
+            )
+        elif kind == "late":
+            lead = _find_col(fields, "delay_days", "lead_time_days", "lead_time")
+            dim = supplier or material or warehouse
+            title_dim = _humanize(dim) if dim else "Material"
+            metric = "Delay Days" if lead and "delay" in lead else "Lead Time"
+            add_bar(f"{metric} by {title_dim}", hits, dim, lead, "mean" if lead else "sum", metric)
+            share_dim = category or warehouse
+            if share_dim:
+                add_pie(f"Late Items Share by {_humanize(share_dim)}", _group_count(self.rows, share_dim, self.mask, limit=8), share_dim)
+            if lead:
+                add_line(
+                    f"Average {metric} Trend",
+                    self._period_series(lambda r: _num(r.get(lead)) or 0, mode="mean"),
+                    metric,
+                )
+        else:
+            add_bar("High Risk Materials by Category", hits, category or warehouse, "", "sum", "Materials")
+            reason_rows = []
+            for row, reason, ok in zip(self.rows, self.reasons or self._risk_reasons(), self.mask):
+                if ok:
+                    reason_rows.append({"risk_reason": reason})
+            if reason_rows:
+                add_pie("Risk Reason Share", _group(reason_rows, "risk_reason", "", "sum", limit=8), "risk_reason")
+            risk_by_id = {id(row): ok for row, ok in zip(self.rows, self.mask)}
+            add_line(
+                "High Risk Materials Trend",
+                self._period_series(lambda r: 1 if risk_by_id.get(id(r)) else 0),
+                "High risk",
+            )
+
+        table_block, table_data = self._finding_table()
+        if table_block:
+            blocks.append(table_block)
+            data.update(table_data)
+        self.blocks = blocks
+        self.data = data
+        charts = sum(1 for b in blocks if b.get("type") != "dataTable")
+        return f"{charts} charts built" + (" and a findings table" if table_block else "")
+
     def _finding_table(self) -> Tuple[Optional[Dict[str, Any]], Dict[str, Any]]:
         """Affected records for a named agent. KPI agents keep the chart-only screen."""
         if not self.spec.get("named") or not self.rows:
@@ -1440,29 +1745,60 @@ class AgentBuild:
         if not picked:
             return None, {}
         fields = list(self.rows[0].keys())
-        blob = self._focus_blob().lower()
-        preferred: List[str] = []
+        kind = self.finding_kind or _named_kind(self._focus_blob())
+        on_hand, reorder = _stock_pair(self.rows)
+        columns: List[str] = []
 
-        def add(pred) -> None:
-            for f in fields:
-                if f not in preferred and pred(f.lower()):
-                    preferred.append(f)
+        def add_alias(*aliases: str) -> None:
+            for alias in aliases:
+                col = _find_col(fields, alias)
+                if col and col not in columns:
+                    columns.append(col)
+                    return
 
-        add(lambda f: bool(re.search(r"^(sku|material|item_name)$", f)))
-        if re.search(r"stock|reorder|insufficient|shortage", blob):
-            add(lambda f: bool(re.search(r"quantity_on_hand|reorder_point|warehouse|shortage_risk", f)))
-        if re.search(r"late|delay|purchase|supplier", blob):
-            add(lambda f: bool(re.search(r"po_number|supplier|vendor|po_status|delay_days", f)))
-        if re.search(r"risk|production", blob):
-            add(lambda f: bool(re.search(r"shortage_risk|risk_level|production_order|production_status", f)))
-        add(lambda f: f in {self.dim1, self.dim2, self.time})
-        columns = preferred[:8] or fields[:6]
+        def add_each(*aliases: str) -> None:
+            for alias in aliases:
+                col = _find_col(fields, alias)
+                if col and col not in columns:
+                    columns.append(col)
+
+        add_each("sku", "material", "item_name", "item_id")
+        if kind == "stock":
+            add_alias("warehouse", "plant")
+            if on_hand:
+                columns.append(on_hand)
+            if reorder and reorder not in columns:
+                columns.append(reorder)
+            add_alias("category")
+        elif kind == "late":
+            add_each("supplier", "vendor_name", "po_number", "po_status", "delay_days", "lead_time_days", "lead_time", "warehouse")
+        else:
+            if on_hand:
+                columns.append(on_hand)
+            if reorder and reorder not in columns:
+                columns.append(reorder)
+            add_each("lead_time_days", "lead_time", "shortage_risk", "risk_level", "production_order", "production_status", "warehouse")
+        add_alias("date", "month")
+        columns = columns[:8] or fields[:6]
         sid = self.spec["id"]
         key = f"agent_{sid}_findings"
-        rows = [{c: r.get(c, "") for c in columns} for r in picked]
+        rows = []
+        reasons = self.reasons or (self._risk_reasons() if kind == "risk" else [])
+        reason_by_id = {id(src): reason for src, reason in zip(self.rows, reasons)}
+        for src in picked:
+            item = {c: src.get(c, "") for c in columns}
+            if kind == "stock" and on_hand and reorder:
+                item["shortage_qty"] = _shortage_units(src, on_hand, reorder)
+            if kind == "risk":
+                item["risk_reason"] = reason_by_id.get(id(src), "")
+            rows.append(item)
+        if kind == "stock" and "shortage_qty" not in columns:
+            columns = columns + ["shortage_qty"]
+        if kind == "risk" and "risk_reason" not in columns:
+            columns = columns + ["risk_reason"]
         block = {
             "type": "dataTable",
-            "title": f"{self.spec['kpi']['label']} records",
+            "title": f"{(self.cards[0]['label'] if self.cards else self.spec['kpi']['label'])} records",
             "dataKey": key,
             "columns": [{"field": c, "header": _humanize(c)} for c in columns],
             "searchable": True,
