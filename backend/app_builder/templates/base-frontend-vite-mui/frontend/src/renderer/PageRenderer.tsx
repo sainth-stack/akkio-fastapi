@@ -92,6 +92,11 @@ export default function PageRenderer({ pageId }: { pageId: string }) {
                   {agent.objective}
                 </Typography>
               ) : null}
+              {agent.summary ? (
+                <Typography variant="body2" fontWeight={600} color="text.primary" sx={{ mt: 0.75 }}>
+                  {agent.summary}
+                </Typography>
+              ) : null}
             </Box>
             {agent.kpi?.label ? (
               <Chip

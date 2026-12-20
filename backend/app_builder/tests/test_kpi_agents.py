@@ -456,7 +456,7 @@ class NamedAgentScreenTests(unittest.TestCase):
             self.assertFalse(any(c.startswith("Avg ") for c in cards))
 
         inv = out["data"][pages["Inventory Agent"]["blocks"][0]["dataKey"]]
-        self.assertEqual(list(inv.values())[0], "3")
+        self.assertEqual(list(inv.values())[0], "3 of 6")
         self.assertTrue(all(int(r["quantity_on_hand"]) < int(r["reorder_point"]) for r in tables["Inventory Agent"]))
 
         sup = out["data"][pages["Supplier Agent"]["blocks"][0]["dataKey"]]
@@ -466,7 +466,7 @@ class NamedAgentScreenTests(unittest.TestCase):
         risk_cards = [c["label"] for c in pages["Risk Agent"]["blocks"][0]["items"]]
         self.assertIn("Affected Production Orders", risk_cards)
         risk = out["data"][pages["Risk Agent"]["blocks"][0]["dataKey"]]
-        self.assertEqual(list(risk.values())[0], "2")
+        self.assertEqual(list(risk.values())[0], "2 of 6")
         self.assertTrue(all(r["shortage_risk"] == "High" for r in tables["Risk Agent"]))
         self.assertNotEqual(
             [r.get("sku") or r.get("material") for r in tables["Inventory Agent"]],
@@ -496,9 +496,9 @@ class NamedAgentScreenTests(unittest.TestCase):
         }
         self.assertNotEqual(titles["Inventory Agent"], titles["Supplier Agent"])
         self.assertNotEqual(titles["Supplier Agent"], titles["Risk Agent"])
-        self.assertIn("Shortage Units by Warehouse", titles["Inventory Agent"])
+        self.assertIn("Stock on Hand vs Reorder Level", titles["Inventory Agent"])
         self.assertTrue(any("Lead Time" in str(t) for t in titles["Supplier Agent"]))
-        self.assertIn("Risk Reason Share", titles["Risk Agent"])
+        self.assertIn("Why Materials Are High Risk", titles["Risk Agent"])
 
         def table(name):
             block = next(b for b in pages[name]["blocks"] if b["type"] == "dataTable")
@@ -522,9 +522,44 @@ class NamedAgentScreenTests(unittest.TestCase):
             name: [c["label"] for c in pages[name]["blocks"][0]["items"]]
             for name in pages
         }
-        self.assertEqual(cards["Inventory Agent"][0], "Insufficient Stock")
+        self.assertEqual(cards["Inventory Agent"][0], "Materials Below Reorder")
         self.assertEqual(cards["Supplier Agent"][0], "Long Lead Time Items")
-        self.assertIn("Below Reorder", cards["Risk Agent"])
+        self.assertIn("Risk Share", cards["Risk Agent"])
+        self.assertEqual(len({tuple(c) for c in cards.values()}), 3)
+
+    def test_name_only_agents_get_distinct_screens(self):
+        rows = [
+            {"date": "2026-01-05", "item_id": "INV001", "material": "Steel Sheets", "category": "Raw Material", "stock_qty": 1200, "reorder_level": 500, "unit_cost_inr": 85, "lead_time_days": 7, "warehouse": "WH-01"},
+            {"date": "2026-02-10", "item_id": "INV002", "material": "Copper Wire", "category": "Raw Material", "stock_qty": 350, "reorder_level": 400, "unit_cost_inr": 620, "lead_time_days": 12, "warehouse": "WH-02"},
+            {"date": "2026-04-12", "item_id": "INV003", "material": "Hydraulic Pumps", "category": "Components", "stock_qty": 150, "reorder_level": 100, "unit_cost_inr": 4200, "lead_time_days": 18, "warehouse": "WH-03"},
+            {"date": "2026-05-20", "item_id": "INV004", "material": "Bearings", "category": "Components", "stock_qty": 90, "reorder_level": 150, "unit_cost_inr": 350, "lead_time_days": 10, "warehouse": "WH-02"},
+            {"date": "2026-08-14", "item_id": "INV005", "material": "Lubricant Oil", "category": "Consumables", "stock_qty": 75, "reorder_level": 100, "unit_cost_inr": 180, "lead_time_days": 5, "warehouse": "WH-01"},
+            {"date": "2026-09-09", "item_id": "INV006", "material": "Electric Motors", "category": "Components", "stock_qty": 45, "reorder_level": 50, "unit_cost_inr": 9500, "lead_time_days": 21, "warehouse": "WH-03"},
+        ]
+        for req, expected in (
+            ("AI Agents:\n1. Inventory Agent\n2. Supplier Agent", ["stock", "late"]),
+            ("AI Agents:\n- Inventory Agent\n- Supplier Agent\n- Risk Agent", ["stock", "late", "risk"]),
+        ):
+            defn = {
+                "meta": {"appName": "Supply", "domain": "manufacturing"},
+                "navigation": [{"label": "Dashboard", "path": "/", "pageId": "dashboard"}],
+                "pages": [{"id": "dashboard", "title": "Dashboard", "blocks": []}],
+                "data": {"source_uploaded_template": rows},
+            }
+            out = apply_kpi_agents(defn, requirement=req)
+            agents = out["meta"]["agents"]
+            self.assertEqual([a["findingKind"] for a in agents], expected)
+            self.assertTrue(all(a["summary"] for a in agents))
+            self.assertFalse(any("reviews" in a["objective"] for a in agents))
+            screens = []
+            for a in agents:
+                page = next(p for p in out["pages"] if p["id"] == a["pageId"])
+                cards = tuple(c["label"] for c in page["blocks"][0]["items"])
+                titles = tuple(b.get("title") for b in page["blocks"][1:])
+                screens.append((cards, titles))
+                bundle = out["data"][page["blocks"][0]["dataKey"]]
+                self.assertNotIn("10", str(list(bundle.values())[0]).split(" ")[0])
+            self.assertEqual(len(set(screens)), len(agents))
 
     def test_agent_lines_are_not_app_screens(self):
         from app_builder.services.app_definition_generator import extract_screens_from_plan

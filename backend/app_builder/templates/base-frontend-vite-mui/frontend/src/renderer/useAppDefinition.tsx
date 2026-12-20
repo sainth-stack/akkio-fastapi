@@ -26,6 +26,8 @@ export interface AppDefinition {
       path: string;
       objective?: string;
       named?: boolean;
+      findingKind?: string;
+      summary?: string;
       kpi?: { label: string; valueKey: string };
       measure?: string;
       dimensions?: string[];
