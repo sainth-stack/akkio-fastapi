@@ -6,6 +6,11 @@ import { IconBadge, IoSend, IoSparkles, FaPenToSquare, IoCloudUploadOutline } fr
 import { apiFetch } from '../utils/api';
 import { parseDelimited, splitPromptAndTable } from './parseTable';
 
+// Prompts such as "Build … from the uploaded CSV only" cannot be built without the file.
+const DATA_FILE_ASK = /\b(?:upload(?:ed|ing)?|attach(?:ed)?|provided)\s+(?:\w+\s+){0,3}?(?:csv|excel|xlsx|xls|spreadsheet|sheet|data\s*file|dataset)\b|\b(?:my|this|the)\s+(?:\w+\s+)?(?:csv|excel|xlsx|spreadsheet|data\s*file|dataset)\b(?!\s+(?:export|download|report|template))|\b(?:csv|excel|xlsx|spreadsheet)\s+(?:only|file|upload)\b/i;
+
+export const promptNeedsDataFile = (text) => DATA_FILE_ASK.test(String(text || ''));
+
 const ChatInterface = ({
     onSendMessage,
     messages,
@@ -27,6 +32,8 @@ const ChatInterface = ({
     const [attachment, setAttachment] = useState(null);
     const [ragAttachment, setRagAttachment] = useState(null);
     const [uploadError, setUploadError] = useState("");
+    const [uploadPrompt, setUploadPrompt] = useState(null);
+    const pendingSendRef = useRef(null);
     const textareaRef = useRef(null);
     const messagesEndRef = useRef(null);
     const fileInputRef = useRef(null);
@@ -70,6 +77,7 @@ const ChatInterface = ({
         event.target.value = "";
         if (!file) return;
         const name = file.name.toLowerCase();
+        let dataFile = null;
         try {
             if (name.endsWith(".pdf") || name.endsWith(".docx") || name.endsWith(".md")) {
                 await uploadRagFile(file);
@@ -79,12 +87,12 @@ const ChatInterface = ({
                     setUploadError("CSV needs a header row and at least one data row.");
                     return;
                 }
-                setAttachment({ filename: file.name, ...table });
+                dataFile = { filename: file.name, ...table };
             } else if (name.endsWith(".txt")) {
                 const text = await file.text();
                 const table = parseDelimited(text);
                 if (table?.columns?.length >= 2 && table?.rows?.length) {
-                    setAttachment({ filename: file.name, ...table });
+                    dataFile = { filename: file.name, ...table };
                 } else {
                     await uploadRagFile(file);
                 }
@@ -97,9 +105,16 @@ const ChatInterface = ({
                     const detail = data.detail;
                     throw new Error(typeof detail === "string" ? detail : "Could not read that Excel file.");
                 }
-                setAttachment(data);
+                dataFile = data;
             }
+            if (dataFile) setAttachment(dataFile);
             setUploadError("");
+            const pending = pendingSendRef.current;
+            pendingSendRef.current = null;
+            setUploadPrompt(null);
+            if (pending && dataFile) {
+                send(pending.text, dataFile, pending.rag);
+            }
         } catch (err) {
             setUploadError(err?.message || "Upload failed");
         }
@@ -124,12 +139,33 @@ const ChatInterface = ({
             text = `Build the app using the uploaded knowledge document (${rag.filename}) for in-app RAG chat answers.`;
         }
         if (!text || inputDisabled) return;
+        if (!isUpdateMode && !upload && !rag?.text) {
+            pendingSendRef.current = { text, rag };
+            setUploadPrompt({ required: promptNeedsDataFile(text) });
+            return;
+        }
+        send(text, upload, rag);
+    };
+
+    function send(text, upload, rag) {
         onSendMessage(text, upload, rag);
         setInput("");
         setAttachment(null);
         setRagAttachment(null);
         setUploadError("");
         if (textareaRef.current) textareaRef.current.style.height = "auto";
+    }
+
+    const continueWithoutFile = () => {
+        const pending = pendingSendRef.current;
+        pendingSendRef.current = null;
+        setUploadPrompt(null);
+        if (pending) send(pending.text, null, pending.rag);
+    };
+
+    const closeUploadPrompt = () => {
+        pendingSendRef.current = null;
+        setUploadPrompt(null);
     };
 
     const handleKeyDown = (e) => {
@@ -287,6 +323,39 @@ const ChatInterface = ({
                     </p>
                 )}
             </div>
+
+            {uploadPrompt && (
+                <div className="upload-required-overlay" role="dialog" aria-modal="true" aria-labelledby="upload-required-title">
+                    <div className="upload-required-dialog">
+                        <button type="button" className="upload-required-close" aria-label="Close" onClick={closeUploadPrompt}>
+                            ×
+                        </button>
+                        <div className="upload-required-icon">
+                            <IoCloudUploadOutline size={22} />
+                        </div>
+                        <h3 id="upload-required-title">Please upload the file</h3>
+                        <p>
+                            {uploadPrompt.required
+                                ? 'Your prompt uses uploaded data, but no CSV or Excel file is attached. Upload the file to build the app.'
+                                : 'No CSV or Excel file is attached. Upload your data file so the app is built from your real data.'}
+                        </p>
+                        <div className="upload-required-actions">
+                            {!uploadPrompt.required && (
+                                <button type="button" className="upload-required-secondary" onClick={continueWithoutFile}>
+                                    Continue without file
+                                </button>
+                            )}
+                            <button
+                                type="button"
+                                className="upload-required-primary"
+                                onClick={() => fileInputRef.current?.click()}
+                            >
+                                Upload file
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 };

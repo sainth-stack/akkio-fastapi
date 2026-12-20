@@ -147,6 +147,7 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
     const abortControllerRef = useRef(null);
     const planningSessionRef = useRef(false);
     const appIdRef = useRef(null); // current app id for section-wise save
+    const createAppInFlightRef = useRef(null);
     const agentsAccumulatorRef = useRef({}); // mirror of agents state for reliable save
 
     const pushAgentEvent = useCallback((data, options = {}) => {
@@ -218,7 +219,22 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
         return Object.keys(next).length ? next : base;
     };
 
-    const saveAppRecordForRequirement = async (text, projectNameToUse, upload, ragUpload) => {
+    // Chat capture and Generate PRD can both save a new app at once; share one create request.
+    const saveAppRecordForRequirement = (text, projectNameToUse, upload, ragUpload) => {
+        if (!(appId || editId) && createAppInFlightRef.current) {
+            return createAppInFlightRef.current;
+        }
+        const pending = saveAppRecordOnce(text, projectNameToUse, upload, ragUpload);
+        if (!(appId || editId)) {
+            createAppInFlightRef.current = pending;
+            pending.finally(() => {
+                if (createAppInFlightRef.current === pending) createAppInFlightRef.current = null;
+            }).catch(() => {});
+        }
+        return pending;
+    };
+
+    const saveAppRecordOnce = async (text, projectNameToUse, upload, ragUpload) => {
         const existingId = appId || editId;
         const appName = (text || '').slice(0, 100) || projectNameToUse;
         if (upload?.rows?.length) sourceUploadRef.current = upload;
@@ -332,8 +348,12 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
             setActiveTab('Plan');
             return;
         }
+        // A second click (Generate PRD / Retry) while the stream is running must not cancel it.
+        if (planningSessionRef.current && abortControllerRef.current) return;
         if (abortControllerRef.current) abortControllerRef.current.abort();
-        abortControllerRef.current = new AbortController();
+        const controller = new AbortController();
+        abortControllerRef.current = controller;
+        const isCurrentRun = () => abortControllerRef.current === controller;
         planningSessionRef.current = true;
         setIsPipelineLoading(true);
         setChatState('waiting');
@@ -367,6 +387,7 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
             setPipelineError('Unable to save project.');
             setIsPipelineLoading(false);
             planningSessionRef.current = false;
+            if (isCurrentRun()) abortControllerRef.current = null;
             return;
         }
 
@@ -401,6 +422,8 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
                 await api.put(`/app-builder/apps/${createdAppId}`, { prd: lastPrd }).catch(() => {});
             }
         } catch (error) {
+            const superseded = abortControllerRef.current && !isCurrentRun();
+            if (superseded) return;
             if (error.name === 'AbortError') {
                 append('\n🛑 Process stopped by user.\n');
                 setPipelineStatus('PRD_FAILED');
@@ -411,10 +434,12 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
                 setPipelineError(getFriendlyError(error));
             }
         } finally {
-            setChatState('idle');
-            setIsPipelineLoading(false);
-            abortControllerRef.current = null;
-            planningSessionRef.current = false;
+            if (isCurrentRun() || !abortControllerRef.current) {
+                setChatState('idle');
+                setIsPipelineLoading(false);
+                abortControllerRef.current = null;
+                planningSessionRef.current = false;
+            }
         }
     };
 
