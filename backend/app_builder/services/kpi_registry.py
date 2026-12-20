@@ -28,6 +28,18 @@ _TICKET_LABEL_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
 )
 
 
+_INVISIBLE_CHARS = re.compile("[\u00ad\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\ufeff]")
+_ODD_SPACES = re.compile("[\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\t]")
+
+
+def normalize_prompt_text(text: str) -> str:
+    """Prompts pasted from chat apps carry word joiners / NBSPs (e.g. '1.\u2060 \u2060Inventory Agent')."""
+    out = _INVISIBLE_CHARS.sub("", str(text or ""))
+    out = _ODD_SPACES.sub(" ", out)
+    out = out.replace("\r\n", "\n").replace("\r", "\n")
+    return re.sub(r"[ ]{2,}", " ", out)
+
+
 def _slug_value_key(label: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", (label or "").lower()).strip("_")[:40]
 
@@ -42,6 +54,7 @@ def extract_formal_kpi_labels(
     """KPI names from **KPIs:** subsection and explicit 'Dashboard KPIs:' in requirement."""
     from app_builder.services.page_layout_intent import _subsection_text, _bullets
 
+    requirement = normalize_prompt_text(requirement)
     # Do not append the full requirement into the KPI subsection — prose lines look like KPIs.
     section = page_prompt_context(
         prd,

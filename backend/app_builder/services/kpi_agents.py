@@ -223,7 +223,18 @@ def _title_agent_name(name: str) -> str:
 def _clean_agent_purpose(text: str) -> str:
     purpose = re.sub(r"^[\s:\-–—*]+", "", text or "").strip().strip("*").strip()
     purpose = re.sub(r"\s+", " ", purpose)
-    return purpose.rstrip(".")
+    # One-line prompts run on into the next section ("… orders. Dashboard KPIs: …").
+    purpose = re.split(r"(?<=[a-z0-9)])\.\s+(?=[A-Z])", purpose, maxsplit=1)[0]
+    return purpose.strip().rstrip(").;,").rstrip(".").strip()
+
+
+def _agent_list_lines(text: str) -> List[str]:
+    """Prompt lines with inline numbered items ('AI Agents: 1. … 2. …', '(1. … 2. …)') split apart."""
+    from app_builder.services.kpi_registry import normalize_prompt_text
+
+    norm = normalize_prompt_text(text)
+    norm = re.sub(r"(?<=[^\n])(?<=[\s(\[:;,])(\d{1,2})[\.\)]\s+(?=[*A-Za-z])", r"\n\1. ", norm)
+    return norm.split("\n")
 
 
 def parse_named_agents(text: str) -> List[Dict[str, str]]:
@@ -232,7 +243,7 @@ def parse_named_agents(text: str) -> List[Dict[str, str]]:
         return []
     out: List[Dict[str, str]] = []
     seen: set = set()
-    for raw in str(text).splitlines():
+    for raw in _agent_list_lines(str(text)):
         line = raw.strip()
         if not line or line.startswith("#"):
             heading = re.sub(r"^#{1,6}\s*", "", line).strip()
@@ -462,6 +473,9 @@ def _dashboard_kpis(defn: Dict[str, Any]) -> List[Dict[str, str]]:
         if isinstance(block, dict) and block.get("type") == "kpiRow":
             for item in block.get("items") or []:
                 if isinstance(item, dict) and item.get("label"):
+                    # LLM kpiRows sometimes carry chart titles or agent sentences; neither is a KPI.
+                    if re.search(r"\b(agents?|trend)\b|^(line|bar|donut|pie)\s+chart\b", str(item["label"]), re.I):
+                        continue
                     out.append(
                         {
                             "label": str(item.get("label")),
@@ -1895,6 +1909,25 @@ def build_agent_artifacts(
 
 
 # --------------------------------------------------------------------------- merge / strip
+def _without_agent_kpis(page: Any) -> Any:
+    """Agent sentences ('Inventory Agent detects …') are never KPI cards on a regular page."""
+    if not isinstance(page, dict):
+        return page
+    blocks = []
+    changed = False
+    for block in page.get("blocks") or []:
+        if isinstance(block, dict) and block.get("type") == "kpiRow":
+            items = block.get("items") or []
+            kept = [i for i in items if not (isinstance(i, dict) and re.search(r"\bagents?\b", str(i.get("label") or ""), re.I))]
+            if len(kept) != len(items):
+                changed = True
+                if not kept:
+                    continue
+                block = {**block, "items": kept}
+        blocks.append(block)
+    return {**page, "blocks": blocks} if changed else page
+
+
 def strip_kpi_agents(defn: Dict[str, Any]) -> Dict[str, Any]:
     """Remove agent pages, nav, meta and data so the step can be re-applied cleanly."""
     if not isinstance(defn, dict):
@@ -1902,7 +1935,7 @@ def strip_kpi_agents(defn: Dict[str, Any]) -> Dict[str, Any]:
     out = dict(defn)
     pages = [p for p in (out.get("pages") or []) if not (isinstance(p, dict) and _is_agent_page_id(p.get("id")))]
     nav = [n for n in (out.get("navigation") or []) if not (isinstance(n, dict) and _is_agent_page_id(n.get("pageId")))]
-    out["pages"] = pages
+    out["pages"] = [_without_agent_kpis(p) for p in pages]
     out["navigation"] = nav
     for bag_name in ("data", "mock"):
         bag = out.get(bag_name)

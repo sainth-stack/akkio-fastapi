@@ -99,6 +99,56 @@ class KpiAgentNamingTests(unittest.TestCase):
         self.assertEqual(specs[1]["kpi"]["label"], "Late Purchase Orders")
         self.assertEqual(specs[2]["kpi"]["label"], "High Risk Materials")
 
+    def test_named_agents_survive_pasted_and_one_line_prompts(self):
+        wj = "\u2060"
+        variants = [
+            f"Inventory app\n1.{wj} {wj}Inventory Agent detects insufficient available stock.\n"
+            f"2.{wj} {wj}Supplier Agent discovers that an open purchase order may arrive late.\n"
+            f"3.{wj}\u00a0{wj}Risk Agent classifies the material as high risk.",
+            "Inventory app. AI Agents: 1. Inventory Agent detects insufficient available stock. "
+            "2. Supplier Agent discovers that an open purchase order may arrive late. "
+            "3. Risk Agent classifies the material as high risk. Dashboard KPIs: Total Inventory Value, Low Stock Items",
+            "Inventory app for a B2B manufacturer (1. Inventory Agent detects insufficient stock. "
+            "2. Supplier Agent discovers late POs. 3. Risk Agent classifies high risk materials.)",
+            "AI Agents:\r\n- Inventory Agent: detects insufficient stock\r\n- Supplier Agent – discovers late POs\r\n"
+            "- **Risk Agent** — classifies high-risk materials\r\n",
+        ]
+        expected = ["Inventory Agent", "Supplier Agent", "Risk Agent"]
+        for req in variants:
+            runs = [[s["name"] for s in derive_agent_specs(None, requirement=req)] for _ in range(3)]
+            self.assertEqual(runs, [expected] * 3, req)
+            purposes = [a["purpose"] for a in parse_named_agents(req)]
+            self.assertFalse(any("Dashboard" in p or p.endswith(")") for p in purposes), purposes)
+
+    def test_kpi_row_agent_and_trend_labels_never_become_agents(self):
+        defn = {
+            "meta": {"appName": "Inv", "domain": "manufacturing"},
+            "navigation": [{"label": "Dashboard", "path": "/", "pageId": "dashboard"}],
+            "pages": [
+                {
+                    "id": "dashboard",
+                    "title": "Dashboard",
+                    "blocks": [
+                        {
+                            "type": "kpiRow",
+                            "dataKey": "kpis_dashboard",
+                            "items": [
+                                {"label": "Total Inventory Value", "valueKey": "total_inventory_value"},
+                                {"label": "Inventory Value Trend", "valueKey": "inventory_value_trend"},
+                                {"label": "Inventory Agent detects insufficient", "valueKey": "inv_agent"},
+                            ],
+                        }
+                    ],
+                }
+            ],
+            "data": {},
+        }
+        specs = derive_agent_specs(defn)
+        self.assertEqual([s["kpi"]["label"] for s in specs], ["Total Inventory Value"])
+        cleaned = strip_kpi_agents(defn)
+        labels = [i["label"] for i in cleaned["pages"][0]["blocks"][0]["items"]]
+        self.assertNotIn("Inventory Agent detects insufficient", labels)
+
 
 class KpiAgentApplyTests(unittest.TestCase):
     def test_one_agent_per_kpi_with_nav_group_and_data(self):
