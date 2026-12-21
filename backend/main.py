@@ -3,6 +3,7 @@ Akkio FastAPI — Multi-Agent, App Builder, auth, and health checks.
 """
 import logging
 import os
+import threading
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -26,17 +27,37 @@ from api.cors_config import build_cors_middleware_kwargs
 db = MongoDatabase()
 
 
+DB_INIT_RETRY_SECONDS = int(os.getenv("DB_INIT_RETRY_SECONDS", "30"))
+
+
+def _init_schemas_until_ready(stop: threading.Event) -> None:
+    """Keep retrying index/schema setup; an unreachable Atlas must not crash-loop the server."""
+    from db.mongodb import MONGODB_DB_NAME
+
+    attempt = 0
+    while not stop.is_set():
+        attempt += 1
+        try:
+            init_schemas()
+            logger.info("Database backend: MongoDB (db=%s) ready after %d attempt(s)", MONGODB_DB_NAME, attempt)
+            return
+        except Exception as exc:
+            logger.error(
+                "Database initialization failed (attempt %d), retrying in %ds. "
+                "If this is a timeout, add this server's public IP to MongoDB Atlas → Network Access. Error: %s",
+                attempt,
+                DB_INIT_RETRY_SECONDS,
+                str(exc)[:300],
+            )
+        stop.wait(DB_INIT_RETRY_SECONDS)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    try:
-        init_schemas()
-        from db.mongodb import MONGODB_DB_NAME
-
-        logger.info("Database backend: MongoDB (db=%s)", MONGODB_DB_NAME)
-    except Exception as exc:
-        logger.error("Database initialization failed: %s", exc)
-        raise
+    stop = threading.Event()
+    threading.Thread(target=_init_schemas_until_ready, args=(stop,), name="db-init", daemon=True).start()
     yield
+    stop.set()
     shutdown_db()
 
 
@@ -53,6 +74,14 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
         if not isinstance(detail, (str, dict, list)):
             detail = str(detail)
         return JSONResponse(status_code=exc.status_code, content={"detail": detail})
+    from pymongo.errors import ConnectionFailure, ServerSelectionTimeoutError
+
+    if isinstance(exc, (ConnectionFailure, ServerSelectionTimeoutError)):
+        logger.error("Database unreachable on %s %s: %s", request.method, request.url.path, str(exc)[:300])
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "Database is unreachable right now. Please try again in a minute."},
+        )
     logger.exception("Unhandled error on %s %s: %s", request.method, request.url.path, exc)
     return JSONResponse(
         status_code=500,
