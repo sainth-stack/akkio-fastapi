@@ -1,9 +1,9 @@
 """
 Akkio FastAPI — Multi-Agent, App Builder, auth, and health checks.
 """
+import asyncio
 import logging
 import os
-import threading
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -27,37 +27,43 @@ from api.cors_config import build_cors_middleware_kwargs
 db = MongoDatabase()
 
 
-DB_INIT_RETRY_SECONDS = int(os.getenv("DB_INIT_RETRY_SECONDS", "30"))
+DB_INIT_RETRY_SECONDS = int(os.getenv("DB_INIT_RETRY_SECONDS", "10"))
 
 
-def _init_schemas_until_ready(stop: threading.Event) -> None:
-    """Keep retrying index/schema setup; an unreachable Atlas must not crash-loop the server."""
+def _db_error_summary(exc: Exception) -> str:
+    text = str(exc)
+    if "timed out" in text or "No replica set members" in text:
+        return "connection timed out (server IP not allowed in MongoDB Atlas → Network Access, or outbound port 27017 blocked)"
+    if "Authentication failed" in text or "bad auth" in text:
+        return "authentication failed (check the MONGODB_URI user/password)"
+    return text.split(", Timeout:")[0][:200]
+
+
+async def _wait_for_database() -> None:
+    """Startup waits here until MongoDB answers; the server only starts once the DB is connected."""
     from db.mongodb import MONGODB_DB_NAME
 
     attempt = 0
-    while not stop.is_set():
+    while True:
         attempt += 1
+        logger.info("Connecting to MongoDB (db=%s), attempt %d…", MONGODB_DB_NAME, attempt)
         try:
-            init_schemas()
-            logger.info("Database backend: MongoDB (db=%s) ready after %d attempt(s)", MONGODB_DB_NAME, attempt)
+            await asyncio.to_thread(init_schemas)
+            logger.info("Connected to MongoDB (db=%s) — starting server", MONGODB_DB_NAME)
             return
         except Exception as exc:
-            logger.error(
-                "Database initialization failed (attempt %d), retrying in %ds. "
-                "If this is a timeout, add this server's public IP to MongoDB Atlas → Network Access. Error: %s",
-                attempt,
+            logger.warning(
+                "MongoDB not reachable: %s. Retrying in %ds…",
+                _db_error_summary(exc),
                 DB_INIT_RETRY_SECONDS,
-                str(exc)[:300],
             )
-        stop.wait(DB_INIT_RETRY_SECONDS)
+        await asyncio.sleep(DB_INIT_RETRY_SECONDS)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    stop = threading.Event()
-    threading.Thread(target=_init_schemas_until_ready, args=(stop,), name="db-init", daemon=True).start()
+    await _wait_for_database()
     yield
-    stop.set()
     shutdown_db()
 
 
