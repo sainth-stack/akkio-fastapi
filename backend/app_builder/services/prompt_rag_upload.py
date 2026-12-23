@@ -80,6 +80,7 @@ def rag_documents_from_upload(upload: Dict[str, Any]) -> List[Dict[str, Any]]:
             "filename": str(upload.get("filename") or "document.txt"),
             "text": text,
             "chunks": [str(c) for c in chunks if str(c).strip()],
+            **({"generated": True} if upload.get("generated") else {}),
         }
     ]
 
@@ -122,7 +123,13 @@ def _rag_entry_rows(text: str) -> List[Dict[str, Any]]:
     ]
 
 
-def _fill_rag_pages(defn: Dict[str, Any], rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+def _fill_rag_pages(
+    defn: Dict[str, Any],
+    rows: List[Dict[str, Any]],
+    *,
+    title: str = "Uploaded knowledge",
+    headers: tuple[str, str, str] = ("ID", "Problem", "Solution"),
+) -> Dict[str, Any]:
     if not rows:
         return defn
     out = dict(defn)
@@ -143,13 +150,13 @@ def _fill_rag_pages(defn: Dict[str, Any], rows: List[Dict[str, Any]]) -> Dict[st
                 "blocks": [
                     {
                         "type": "dataTable",
-                        "title": "Uploaded knowledge",
+                        "title": title,
                         "dataKey": "rag_uploaded_knowledge",
                         "searchable": True,
                         "columns": [
-                            {"field": "record_id", "header": "ID"},
-                            {"field": "problem", "header": "Problem"},
-                            {"field": "solution", "header": "Solution"},
+                            {"field": "record_id", "header": headers[0]},
+                            {"field": "problem", "header": headers[1]},
+                            {"field": "solution", "header": headers[2]},
                         ],
                     }
                 ],
@@ -170,9 +177,18 @@ def apply_rag_upload_to_definition(
     out = dict(defn)
     meta = dict(out.get("meta") or {})
     meta["ragDocuments"] = rag_documents_from_upload(upload)
-    meta["ragSource"] = "upload"
+    generated = bool(upload.get("generated"))
+    meta["ragSource"] = "generated" if generated else "upload"
     out["meta"] = meta
-    return _fill_rag_pages(out, _rag_entry_rows(str(upload.get("text") or "")))
+    text = str(upload.get("text") or "")
+    if generated:
+        # A policy draft is prose, so its rows are sections rather than ID / problem / solution records.
+        rows = [
+            {"record_id": f"Section {i + 1}", "problem": chunk.splitlines()[0][:240], "solution": chunk}
+            for i, chunk in enumerate(chunk_text(text))
+        ]
+        return _fill_rag_pages(out, rows, title="Policy document (AI-generated, approved by you)", headers=("Section", "Starts with", "Text"))
+    return _fill_rag_pages(out, _rag_entry_rows(text))
 
 
 def uploaded_rag_chunks(defn: Dict[str, Any]) -> List[tuple[str, str]]:
@@ -190,7 +206,8 @@ def uploaded_rag_chunks(defn: Dict[str, Any]) -> List[tuple[str, str]]:
             body = str(text or "").strip()
             if not body:
                 continue
-            chunks.append((f"rag:{i}:{j}", f"Uploaded knowledge — {fname}:\n{body}"))
+            label = "AI-generated policy, approved by the app owner" if doc.get("generated") else "Uploaded knowledge"
+            chunks.append((f"rag:{i}:{j}", f"{label} — {fname}:\n{body}"))
     return chunks
 
 

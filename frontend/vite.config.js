@@ -36,17 +36,17 @@ export default defineConfig(({ mode }) => {
     },
     server: {
       port: Number(env.VITE_DEV_PORT) || 3002,
-      host: true,
+      host: '127.0.0.1', // never expose the dev server: it can run code on this machine
       open: false,
     },
     preview: {
       port: Number(env.VITE_DEV_PORT) || 3002,
-      host: true,
+      host: '127.0.0.1', // never expose the dev server: it can run code on this machine
     },
     build: {
       outDir: 'build',
       emptyOutDir: true,
-      sourcemap: true,
+      sourcemap: false, // source maps exposed the source and ran the server out of memory
     },
   };
 });

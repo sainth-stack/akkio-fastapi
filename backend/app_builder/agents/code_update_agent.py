@@ -1,6 +1,7 @@
 import os
 import re
 import json
+import logging
 import asyncio
 from typing import Dict, Any, List, Optional, Tuple
 from llm_helper import get_llm_for_user
@@ -357,6 +358,9 @@ async def update_code_from_chat(
     design_tokens: Optional[Dict[str, Any]] = None,
     websocket: Optional[Any] = None,
     builder_kind: str = "",
+    rag_upload: Optional[Dict[str, Any]] = None,
+    source_upload: Optional[Dict[str, Any]] = None,
+    model_name: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Code-only update: classify the request, then surgically update only what's needed.
@@ -383,6 +387,25 @@ async def update_code_from_chat(
             return sap_result
     except Exception as sap_exc:
         print(f"[update_code] SAP RAG path skipped: {sap_exc}")
+
+    # json_app projects render data.json; the page-writing path below has no effect on them.
+    try:
+        from app_builder.services.json_app_update import run_json_app_update
+
+        json_result = await run_json_app_update(
+            project_name=project_name,
+            project_root=project_root,
+            user_request=user_request,
+            websocket=websocket,
+            rag_upload=rag_upload,
+            source_upload=source_upload,
+            model_name=model_name,
+        )
+    except Exception as json_exc:
+        logging.getLogger("app_builder").exception("[update_code] json_app update failed")
+        return {"status": "error", "message": f"The update failed: {json_exc}"}
+    if json_result is not None:
+        return json_result
 
     llm = get_llm_for_user(None, temperature=0.15)
     # Use stored PRD and architecture as context only — do NOT update them

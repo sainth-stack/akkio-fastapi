@@ -25,6 +25,8 @@ class AppMeta(BaseModel):
     requirement: str = ""
     uploadedFile: str = ""
     agents: List[Dict[str, Any]] = Field(default_factory=list)
+    # Changes made through chat, replayed whenever screens or data are rebuilt.
+    chatEdits: List[Dict[str, Any]] = Field(default_factory=list)
 
 
 class AppTheme(BaseModel):

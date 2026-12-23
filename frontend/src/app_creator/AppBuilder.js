@@ -298,7 +298,7 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
         }
 
         if (hasExistingCode && projectName) {
-            handleUpdateCode(text, upload);
+            handleUpdateCode(text, upload, ragUpload);
             return;
         }
 
@@ -309,7 +309,7 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
                 file: {
                     filename: upload?.filename || ragUpload?.filename || 'uploaded-file',
                     ...(upload?.rows?.length ? { rows: upload.rows.length } : {}),
-                    ...(ragUpload?.text ? { rag: true } : {}),
+                    ...(ragUpload?.text ? { rag: true, ragGenerated: Boolean(ragUpload.generated) } : {}),
                 },
             } : {}),
         };
@@ -443,16 +443,17 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
         }
     };
 
-    const handleUpdateCode = async (text, upload) => {
+    const handleUpdateCode = async (text, upload, ragUpload) => {
         if (!projectName) return;
 
         const newMessage = {
             role: 'user',
             content: text,
-            ...(upload?.filename ? {
+            ...(upload?.filename || ragUpload?.filename ? {
                 file: {
-                    filename: upload.filename,
-                    rows: Array.isArray(upload.rows) ? upload.rows.length : 0,
+                    filename: upload?.filename || ragUpload.filename,
+                    ...(upload?.rows?.length ? { rows: upload.rows.length } : {}),
+                    ...(ragUpload?.text ? { rag: true } : {}),
                 },
             } : {}),
         };
@@ -473,12 +474,22 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
 
         const ws = new WebSocket(socketUrl);
         updateCodeWsRef.current = ws;
+        let finished = false;
+        const setLastAiMessage = (content) => setMessages(prev => {
+            const lastIdx = prev.map(m => m.role).lastIndexOf('ai');
+            return prev.map((m, i) => (i === lastIdx ? { ...m, content } : m));
+        });
 
         ws.onopen = () => {
             ws.send(JSON.stringify(wsAuthPayload({
                 user_request: text,
                 project_name: projectName,
-                app_id: appId || null
+                app_id: appId || null,
+                model_name: selectedModel || null,
+                ...(upload?.rows?.length ? {
+                    source_upload: { filename: upload.filename || 'upload.csv', columns: upload.columns, rows: upload.rows },
+                } : {}),
+                ...(ragUpload?.text ? { rag_upload: ragUpload } : {}),
             })));
         };
 
@@ -586,13 +597,26 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
                         updateAppInDb({ agents_state: next });
                     }
 
-                    const responseData = data.data || {};
+                    // Helper agents (e.g. the SAP one) also report completion; only this one ends the update.
+                    if (data.agent !== 'update_code_agent') return;
+                    finished = true;
 
-                    setMessages(prev => {
+                    const responseData = data.data || {};
+                    const changedFiles = responseData.files_updated || responseData.updated_files || [];
+
+                    if (responseData.changes) {
+                        const notDone = responseData.not_done || [];
+                        setLastAiMessage([
+                            `✅ App updated\n${responseData.changes.map(c => `  • ${c}`).join('\n')}`,
+                            notDone.length ? `Not done:\n${notDone.map(c => `  • ${c}`).join('\n')}` : '',
+                            responseData.save_warning ? `⚠️ ${responseData.save_warning}` : '',
+                            responseData.preview_rebuilt ? '' : 'Rebuilding the app now. It will open in App View when ready.',
+                        ].filter(Boolean).join('\n\n'));
+                    } else setMessages(prev => {
                         const next = [...prev];
                         const lastIdx = next.map(m => m.role).lastIndexOf('ai');
                         if (lastIdx !== -1) {
-                            const filesList = (responseData.updated_files || []).map(f => `  • ${f}`).join('\n');
+                            const filesList = changedFiles.map(f => `  • ${f}`).join('\n');
                             if (responseData.update_type === 'sap_rag') {
                                 next[lastIdx].content = (
                                     `✅ Step 2 complete — SAP Community RAG loaded.\n\n`
@@ -601,17 +625,17 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
                                     + `Open **App View** again (or refresh the preview) to see the KPI + ticket table and richer chat answers.`
                                 );
                             } else {
-                                next[lastIdx].content = `\n✅ Code updated!\n\n${responseData.analysis || ''}\n\nFiles updated:\n${filesList || '  (none)'}\n\nRun the app again to see your changes.`;
+                                next[lastIdx].content = `${changedFiles.length ? '\n✅ Code updated!' : '\nNo files were changed.'}\n\n${responseData.analysis || ''}${changedFiles.length ? `\n\nFiles updated:\n${filesList}\n\nRebuilding the app now. It will open in App View when ready.` : ''}${responseData.save_warning ? `\n\n⚠️ ${responseData.save_warning}` : ''}`;
                             }
                         }
                         return next;
                     });
 
                     // Evict updated files from the local cache so FileExplorer re-fetches fresh content
-                    if (responseData.update_type === 'sap_rag' || (responseData.updated_files && responseData.updated_files.length > 0)) {
+                    if (responseData.update_type === 'sap_rag' || changedFiles.length > 0) {
                         setFiles(prev => {
                             const next = { ...prev };
-                            responseData.updated_files.forEach(f => {
+                            changedFiles.forEach(f => {
                                 delete next[f];
                             });
                             return next;
@@ -619,9 +643,15 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
                         setAppRefreshKey(k => k + 1);
                     }
 
-                    // Switch to Code tab so user sees the changes immediately
+                    // Show the result: the preview when it is already rebuilt, otherwise rebuild it.
                     setActiveTab('Build');
-                    setActiveBuildTab('Code');
+                    if (responseData.preview_rebuilt && runState?.frontend_url) {
+                        setActiveBuildTab('Build');
+                    } else if (changedFiles.length && !responseData.save_warning) {
+                        handleRun();
+                    } else {
+                        setActiveBuildTab('Code');
+                    }
 
                     // Reload project tree to reflect new/changed files
                     if (projectName) loadProjectTree(projectName);
@@ -633,12 +663,21 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
                 }
 
                 if (data.event === 'error') {
+                    finished = true;
+                    const failedAgent = agentsAccumulatorRef.current.update_code_agent;
+                    if (failedAgent) {
+                        agentsAccumulatorRef.current = {
+                            ...agentsAccumulatorRef.current,
+                            update_code_agent: { ...failedAgent, status: 'error', message: data.message },
+                        };
+                        setAgents(agentsAccumulatorRef.current);
+                    }
                     setIsUpdateCodeInProgress(false);
                     setMessages(prev => {
                         const next = [...prev];
                         const lastIdx = next.map(m => m.role).lastIndexOf('ai');
                         if (lastIdx !== -1) {
-                            next[lastIdx].content = `\nError updating code: ${data.message}`;
+                            next[lastIdx].content = `\n⚠️ ${data.message}`;
                         }
                         return next;
                     });
@@ -668,6 +707,10 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
         };
 
         ws.onclose = () => {
+            if (!finished) {
+                finished = true;
+                setLastAiMessage('⚠️ The connection closed before the update finished. Reload the app to see whether it was applied, then try again.');
+            }
             updateCodeWsRef.current = null;
             setChatState('idle');
             setIsUpdateCodeInProgress(false);
@@ -678,13 +721,6 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
         if (upload?.rows?.length) {
             sourceUploadRef.current = upload;
             setPlanJson((prev) => ({ ...(prev || {}), source_upload: upload }));
-            if (projectName) {
-                api.post(`/app-builder/projects/${encodeURIComponent(projectName)}/source-rows`, {
-                    filename: upload.filename || 'upload.csv',
-                    columns: upload.columns,
-                    rows: upload.rows,
-                }).catch(() => {});
-            }
         }
         if (ragUpload?.text) {
             ragUploadRef.current = ragUpload;
@@ -697,7 +733,7 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
             || (fileTree && fileTree.length > 0);
 
         if (projectName && hasGeneratedCode) {
-            handleUpdateCode(text, upload);
+            handleUpdateCode(text, upload, ragUpload);
         } else {
             handleCaptureRequirement(text, upload, ragUpload);
         }
@@ -1262,7 +1298,7 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
                                     ...(savedFile?.rows?.length ? {
                                         rows: savedFile.rows.length,
                                     } : {}),
-                                    ...(savedRagDoc?.text ? { rag: true } : {}),
+                                    ...(savedRagDoc?.text ? { rag: true, ragGenerated: Boolean(savedRagDoc.generated) } : {}),
                                 },
                             } : {}),
                         },
@@ -1953,6 +1989,10 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
                     updateTitle={config.chatUpdateTitle}
                     welcomeMessage={config.chatWelcome}
                     showDomainSelector={isFullstackKind(config.kind)}
+                    needsPolicy={isFullstackKind(config.kind)}
+                    hasSavedData={Boolean(planJson?.source_upload?.rows?.length)}
+                    hasSavedRag={Boolean(planJson?.rag_upload?.text)}
+                    skipDocsCheck={sapProjectActive || (isFullstackKind(config.kind) && !selectedDomain)}
                     selectedDomain={selectedDomain}
                     promptTemplatesDomain={sapProjectActive ? AGENTIC_DOMAIN_SAP : selectedDomain}
                     onDomainChange={(domain) => {

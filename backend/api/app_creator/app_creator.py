@@ -96,6 +96,37 @@ async def parse_rag_document_file(
         ) from exc
 
 
+class PolicyDraftBody(BaseModel):
+    prompt: str
+    domain: str = ""
+    columns: List[str] = []
+    sample_rows: List[Dict[str, Any]] = []
+    previous_text: str = ""
+    feedback: str = ""
+    model_name: Optional[str] = None
+
+
+@router.post("/rag-document/generate")
+async def generate_rag_policy_document(
+    body: PolicyDraftBody,
+    current: CurrentUser = Depends(resolve_user),
+):
+    """Draft the policy document when the user has none to upload. Nothing is saved until they approve it."""
+    del current
+    from app_builder.services.app_data_rag import generate_policy_document
+
+    try:
+        return await generate_policy_document(**body.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.warning("[rag-document/generate] failed: %s", exc)
+        raise HTTPException(
+            status_code=502,
+            detail="The policy document could not be created. Check the selected model and try again.",
+        ) from exc
+
+
 @router.post("/source-file")
 async def parse_prompt_source_file(
     file: UploadFile = File(...),

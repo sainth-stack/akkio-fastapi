@@ -733,7 +733,19 @@ async def update_code_ws(websocket: WebSocket, session_id: str):
             design_tokens=design_tokens,
             websocket=websocket,
             builder_kind=builder_kind_text,
+            rag_upload=request_data.get("rag_upload") if isinstance(request_data.get("rag_upload"), dict) else None,
+            source_upload=request_data.get("source_upload") if isinstance(request_data.get("source_upload"), dict) else None,
+            model_name=request_data.get("model_name") or None,
         )
+
+        if result.get("status") == "error":
+            await websocket.send_text(json.dumps({
+                "event": "error",
+                "agent": "update_code_agent",
+                "message": result.get("message") or result.get("error") or "The update failed.",
+            }))
+            await websocket.close()
+            return
 
         if result.get("status") == "success":
             try:
@@ -760,6 +772,10 @@ async def update_code_ws(websocket: WebSocket, session_id: str):
                     db.update_app_builder_app(**update_kwargs)
             except Exception as save_err:
                 print(f"[update-code-ws] DB save warning: {save_err}", file=sys.stderr)
+                result["save_warning"] = (
+                    "The change is in the preview but could not be saved to your account, "
+                    "so the next Run will undo it. Send the request again to retry."
+                )
 
         result.pop("updated_code_dict", None)
 
@@ -770,7 +786,7 @@ async def update_code_ws(websocket: WebSocket, session_id: str):
             "message": "Code update completed"
         }))
 
-        websocket.close()
+        await websocket.close()
 
     except WebSocketDisconnect:
         manager.disconnect(session_id)

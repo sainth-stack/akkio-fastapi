@@ -1220,6 +1220,13 @@ def _normalize_operational_rows(rows: List[Dict[str, Any]]) -> List[Dict[str, An
 
 
 def recompute_derived_data(defn: Dict[str, Any]) -> Dict[str, Any]:
+    """Recompute every screen from source rows, then restore the changes made through chat."""
+    from app_builder.services.json_app_edits import replay_edits
+
+    return replay_edits(_recompute_derived_data_core(defn))
+
+
+def _recompute_derived_data_core(defn: Dict[str, Any]) -> Dict[str, Any]:
     """Fill KPI bundles, analytics tables, and chart series from source_* rows."""
     from app_builder.services.sap_similar_tickets import (
         is_sap_similarity_app,
@@ -1600,6 +1607,7 @@ def apply_source_data_pipeline(
     recompute_from_source: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """Recompute data from source rows, then (re)attach one AI agent screen per named agent or Dashboard KPI."""
+    from app_builder.services.json_app_edits import replay_edits
     from app_builder.services.kpi_agents import apply_kpi_agents, strip_kpi_agents
 
     out = _apply_source_data_pipeline_core(
@@ -1610,7 +1618,7 @@ def apply_source_data_pipeline(
         project_id=project_id,
         recompute_from_source=recompute_from_source,
     )
-    return apply_kpi_agents(out, requirement=requirement, prd=prd)
+    return replay_edits(apply_kpi_agents(out, requirement=requirement, prd=prd))
 
 
 def _apply_source_data_pipeline_core(

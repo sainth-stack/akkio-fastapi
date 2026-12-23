@@ -5,6 +5,7 @@ import SamplePromptTemplates from './SamplePromptTemplates';
 import { IconBadge, IoSend, IoSparkles, FaPenToSquare, IoCloudUploadOutline } from './AppBuilderIcons';
 import { apiFetch } from '../utils/api';
 import { parseDelimited, splitPromptAndTable } from './parseTable';
+import RequiredDocsDialog from './RequiredDocsDialog';
 
 // Prompts such as "Build … from the uploaded CSV only" cannot be built without the file.
 const DATA_FILE_ASK = /\b(?:upload(?:ed|ing)?|attach(?:ed)?|provided)\s+(?:\w+\s+){0,3}?(?:csv|excel|xlsx|xls|spreadsheet|sheet|data\s*file|dataset)\b|\b(?:my|this|the)\s+(?:\w+\s+)?(?:csv|excel|xlsx|spreadsheet|data\s*file|dataset)\b(?!\s+(?:export|download|report|template))|\b(?:csv|excel|xlsx|spreadsheet)\s+(?:only|file|upload)\b/i;
@@ -27,13 +28,16 @@ const ChatInterface = ({
     title,
     updateTitle,
     welcomeMessage,
+    needsPolicy = false,
+    hasSavedData = false,
+    hasSavedRag = false,
+    skipDocsCheck = false,
 }) => {
     const [input, setInput] = useState("");
     const [attachment, setAttachment] = useState(null);
     const [ragAttachment, setRagAttachment] = useState(null);
     const [uploadError, setUploadError] = useState("");
-    const [uploadPrompt, setUploadPrompt] = useState(null);
-    const pendingSendRef = useRef(null);
+    const [docsPrompt, setDocsPrompt] = useState(null); // { text } while the missing-documents dialog is open
     const textareaRef = useRef(null);
     const messagesEndRef = useRef(null);
     const fileInputRef = useRef(null);
@@ -109,12 +113,6 @@ const ChatInterface = ({
             }
             if (dataFile) setAttachment(dataFile);
             setUploadError("");
-            const pending = pendingSendRef.current;
-            pendingSendRef.current = null;
-            setUploadPrompt(null);
-            if (pending && dataFile) {
-                send(pending.text, dataFile, pending.rag);
-            }
         } catch (err) {
             setUploadError(err?.message || "Upload failed");
         }
@@ -139,9 +137,15 @@ const ChatInterface = ({
             text = `Build the app using the uploaded knowledge document (${rag.filename}) for in-app RAG chat answers.`;
         }
         if (!text || inputDisabled) return;
-        if (!isUpdateMode && !upload && !rag?.text) {
-            pendingSendRef.current = { text, rag };
-            setUploadPrompt({ required: promptNeedsDataFile(text) });
+        const dataMissing = !upload && !hasSavedData;
+        const ragMissing = needsPolicy && !rag?.text && !hasSavedRag;
+        if (!isUpdateMode && !skipDocsCheck && (dataMissing || ragMissing)) {
+            // The dialog reads the attachment state, so a table pasted into the prompt goes there too.
+            if (upload && upload !== attachment) {
+                setAttachment(upload);
+                setInput(text);
+            }
+            setDocsPrompt({ text });
             return;
         }
         send(text, upload, rag);
@@ -155,18 +159,6 @@ const ChatInterface = ({
         setUploadError("");
         if (textareaRef.current) textareaRef.current.style.height = "auto";
     }
-
-    const continueWithoutFile = () => {
-        const pending = pendingSendRef.current;
-        pendingSendRef.current = null;
-        setUploadPrompt(null);
-        if (pending) send(pending.text, null, pending.rag);
-    };
-
-    const closeUploadPrompt = () => {
-        pendingSendRef.current = null;
-        setUploadPrompt(null);
-    };
 
     const handleKeyDown = (e) => {
         if (e.key === 'Enter' && !e.shiftKey) {
@@ -229,7 +221,7 @@ const ChatInterface = ({
                                 <IoCloudUploadOutline size={14} />
                                 <span>{msg.file.filename}</span>
                                 {msg.file.rows ? <span>· {msg.file.rows} rows</span> : null}
-                                {msg.file.rag ? <span>· RAG document</span> : null}
+                                {msg.file.rag ? <span>· {msg.file.ragGenerated ? 'Policy document created and approved' : 'RAG document'}</span> : null}
                             </div>
                         )}
                         {isStreaming && msg.role === 'ai' && idx === messages.map(m => m.role).lastIndexOf('ai') && (
@@ -324,37 +316,25 @@ const ChatInterface = ({
                 )}
             </div>
 
-            {uploadPrompt && (
-                <div className="upload-required-overlay" role="dialog" aria-modal="true" aria-labelledby="upload-required-title">
-                    <div className="upload-required-dialog">
-                        <button type="button" className="upload-required-close" aria-label="Close" onClick={closeUploadPrompt}>
-                            ×
-                        </button>
-                        <div className="upload-required-icon">
-                            <IoCloudUploadOutline size={22} />
-                        </div>
-                        <h3 id="upload-required-title">Please upload the file</h3>
-                        <p>
-                            {uploadPrompt.required
-                                ? 'Your prompt uses uploaded data, but no CSV or Excel file is attached. Upload the file to build the app.'
-                                : 'No CSV or Excel file is attached. Upload your data file so the app is built from your real data.'}
-                        </p>
-                        <div className="upload-required-actions">
-                            {!uploadPrompt.required && (
-                                <button type="button" className="upload-required-secondary" onClick={continueWithoutFile}>
-                                    Continue without file
-                                </button>
-                            )}
-                            <button
-                                type="button"
-                                className="upload-required-primary"
-                                onClick={() => fileInputRef.current?.click()}
-                            >
-                                Upload file
-                            </button>
-                        </div>
-                    </div>
-                </div>
+            {docsPrompt && (
+                <RequiredDocsDialog
+                    prompt={docsPrompt.text}
+                    data={attachment}
+                    rag={ragAttachment}
+                    dataRequired={promptNeedsDataFile(docsPrompt.text)}
+                    needsPolicy={needsPolicy}
+                    domain={selectedDomain}
+                    modelName={selectedModel}
+                    uploadError={uploadError}
+                    onUploadData={() => fileInputRef.current?.click()}
+                    onUploadRag={() => ragFileInputRef.current?.click()}
+                    onClose={() => setDocsPrompt(null)}
+                    onProceed={(rag) => {
+                        const { text } = docsPrompt;
+                        setDocsPrompt(null);
+                        send(text, attachment, rag);
+                    }}
+                />
             )}
         </div>
     );

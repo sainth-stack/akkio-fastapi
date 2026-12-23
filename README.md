@@ -45,7 +45,8 @@ pm2:
 
 ```bash
 pm2 start "uvicorn main:app --host 0.0.0.0 --port 8000" --name akkio-api --cwd /path/to/akkio/backend
-pm2 start npm --name akkio-ui --cwd /path/to/akkio/frontend -- start
+cd /path/to/akkio/frontend && npm ci --legacy-peer-deps && npm run build
+pm2 serve /path/to/akkio/frontend/build 3002 --spa --name akkio-ui
 ```
 
 ## What belongs at repo root

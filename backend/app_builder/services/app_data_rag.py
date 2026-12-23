@@ -404,12 +404,13 @@ def _policy_subject(prompt: str) -> str:
     return "Operations"
 
 
-def _policy_instruction(prompt: str) -> str:
-    """Same request for every app. Only the subject word changes with the prompt."""
+def _policy_instruction(prompt: str, industry: str = "Manufacturing") -> str:
+    """Same request for every app. Only the industry and subject words change."""
     subject = _policy_subject(prompt)
+    title = f"{industry} {subject}".strip()
     return (
-        f"Create a Manufacturing {subject} Policy document suitable for an enterprise "
-        "manufacturing organization, with policy statements, procedures, responsibilities, "
+        f"Create a {title} Policy document suitable for an enterprise "
+        f"{(industry + ' organization').strip().lower()}, with policy statements, procedures, responsibilities, "
         "KPIs, approval matrix, and compliance requirements.\n\n"
         f"Application prompt:\n{prompt.strip()}\n\n"
         f"The subject is {subject}. Write that in the title in place of Operations when the "
@@ -467,6 +468,67 @@ async def generate_policies_from_prompt(prompt: str, *, llm: Any = None) -> str:
     if not text:
         raise ValueError("The model returned no policies.")
     return text
+
+
+_DRAFT_SYSTEM = """You write enterprise policy documents that an in-app assistant will answer from.
+Write a full document with headings in plain text, no JSON and no markdown tables. Include every section the request names.
+Keep each section specific to the application prompt and its data columns.
+The user has no existing policy, so this is a draft they will review. Set thresholds and approval limits as clear proposed
+values. Do not invent document numbers, people's names, approval dates, signatures, or claims that the policy is already in force.
+Name roles, not people. Mention a law or standard only if the prompt or the user's notes name it.
+When the prompt says RAG, it means answers grounded in this document, not a red, amber and green status."""
+
+_INDUSTRIES = {"manufacturing": "Manufacturing", "retail": "Retail"}
+
+
+async def generate_policy_document(
+    prompt: str,
+    *,
+    domain: str = "",
+    columns: Optional[List[str]] = None,
+    sample_rows: Optional[List[Dict[str, Any]]] = None,
+    previous_text: str = "",
+    feedback: str = "",
+    model_name: Optional[str] = None,
+    llm: Any = None,
+) -> Dict[str, Any]:
+    """Draft the policy document for an app whose user did not upload one, or revise the last draft."""
+    from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+
+    from app_builder.services.prompt_rag_upload import MAX_RAG_CHARS, chunk_text
+
+    source = (prompt or "").strip()
+    if not source:
+        raise ValueError("Describe the app first, then the policy document can be created.")
+    industry = _INDUSTRIES.get((domain or "").strip().lower(), "")
+    request = _policy_instruction(source[:20_000], industry)
+    if columns:
+        request += "\n\nThe app data has these columns: " + ", ".join(str(c) for c in columns[:60])
+    if sample_rows:
+        request += "\nSample records:\n" + json.dumps(sample_rows[:5], ensure_ascii=False, default=str)[:4000]
+    revising = bool(previous_text.strip() and feedback.strip())
+    if feedback.strip() and not revising:
+        request += f"\n\nThe user's notes for this document:\n{feedback.strip()[:4000]}"
+    if llm is None:
+        from llm_helper import get_llm_for_user
+
+        llm = get_llm_for_user(user_email=None, model_name=model_name or None, temperature=0.3, max_tokens=6000)
+    messages: List[Any] = [SystemMessage(content=_DRAFT_SYSTEM), HumanMessage(content=request)]
+    if revising:
+        messages += [
+            AIMessage(content=previous_text.strip()[:MAX_RAG_CHARS]),
+            HumanMessage(content=(
+                f"Change the document as follows:\n{feedback.strip()[:4000]}\n\n"
+                "Write each change into every section it affects, replacing any text that contradicts it, and use the "
+                "exact figures, roles and terms given above. Keep all other text unchanged. Return the complete document only."
+            )),
+        ]
+    text = _llm_text(await llm.ainvoke(messages))
+    if not text:
+        raise ValueError("The model returned an empty document. Please try again.")
+    text = text[:MAX_RAG_CHARS]
+    name = "_".join(filter(None, (industry, _policy_subject(source).replace(" ", "_"), "Policy")))
+    return {"filename": f"{name}.txt", "text": text, "chunks": chunk_text(text), "generated": True}
 
 
 def _manufacturing_sales_section(defn: Dict[str, Any]) -> str:
@@ -601,7 +663,7 @@ STORE DATA:
 """
 
 CHAT_SYSTEM_TEMPLATE = """You are the in-app analytics assistant for "{app_name}".
-Answer using ONLY the APPLICATION DATA below. Sections labelled "Uploaded knowledge" are user RAG docs (ticket solutions, SOPs, manuals).
+Answer using ONLY the APPLICATION DATA below. Sections labelled "Uploaded knowledge" are user RAG docs (ticket solutions, SOPs, manuals). Sections labelled "AI-generated policy" are policy text the app owner approved.
 For numeric / SQL-style questions (totals, averages, top N, breakdowns by warehouse/vendor/status, SKU lookup), prefer COMPUTED FROM UPLOADED ROWS and dashboard KPI/table excerpts — those numbers are authoritative for manufacturing, vendor, inventory, or any uploaded sheet.
 Rules:
 - Quote exact numbers from the data when available (KPI values, chart stats, table samples).
