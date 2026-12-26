@@ -32,6 +32,7 @@ async def stream_prd_generation(
     skip_plan: bool = False,
     builder_kind: Optional[str] = None,
     track: Optional[str] = None,
+    domain: Optional[str] = None,
 ) -> AsyncGenerator[Dict[str, Any], None]:
     """
     Streams PRD generation using LLM.
@@ -53,7 +54,25 @@ async def stream_prd_generation(
             "Keep ## Application Pages as the UI source of truth."
         )
 
-    system_prompt, user_prompt = build_prd_prompts(requirement, fullstack_addendum=fs_addendum)
+    template_brief = ""
+    if (domain or "").strip().lower() in {"others", "other", "general"}:
+        from app_builder.services.dynamic_template_agent import build_dynamic_template, template_prd_brief
+
+        template = await build_dynamic_template(requirement, llm=llm, use_llm=True)
+        template_brief = template_prd_brief(template)
+        yield {
+            "event": "agent_progress",
+            "agent": "dynamic_template_agent",
+            "message": f"Template ready for {template.get('appName')}: "
+            + ", ".join(page.get("title") or "" for page in template.get("pages") or []),
+        }
+
+    system_prompt, user_prompt = build_prd_prompts(
+        requirement,
+        fullstack_addendum=fs_addendum,
+        domain=domain or "",
+        template_brief=template_brief,
+    )
 
     messages = [
         SystemMessage(content=system_prompt),

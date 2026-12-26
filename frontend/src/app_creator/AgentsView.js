@@ -97,6 +97,9 @@ const AgentsView = ({
             'fo_pipeline': 'Frontend Pipeline',
             'planner_agent': 'Planner Agent',
             'styling_agent': 'Styling Agent',
+            'dynamic_template_agent': 'Template Agent',
+            'dataset_agent': 'Dataset Agent',
+            'rag_document_agent': 'RAG Document Agent',
             'coding_agent': 'Coding Agent',
             'integration_agent': 'Integration Agent',
             'validator_agent': 'Validator Agent',
@@ -141,7 +144,7 @@ const AgentsView = ({
                 <div>
                     <h2 style={{ margin: 0, color: '#333', fontSize: '20px' }}>Production build pipeline</h2>
                     <p style={{ margin: '8px 0 0 0', color: '#666', fontSize: '14px' }}>
-                        Planner → Styling → App Definition → AI Agents (parallel) → Coding → Integration → Validator
+                        Dataset and policy (if missing) → Planner → Styling → App Definition → AI Agents (parallel) → Coding → Integration → Validator
                     </p>
                 </div>
                 {onRegenerate && (

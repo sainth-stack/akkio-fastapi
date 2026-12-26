@@ -45,6 +45,8 @@ def should_force_json_app_track(
 
     if effective == "sap":
         return True
+    if (selected_domain or "").strip().lower() in {"others", "other", "general"}:
+        return True
 
     if (selected_domain or "").strip().lower() == "sap" and effective != "sap":
         pass

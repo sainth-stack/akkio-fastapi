@@ -1669,6 +1669,18 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
                         appendAi(`[${data.agent || 'pipeline'}] ${data.message}\n`);
                     }
 
+                    if (data.event === 'required_docs_ready' && data.data) {
+                        const createdData = data.data.source_upload;
+                        const createdRag = data.data.rag_upload;
+                        if (createdData?.rows?.length) sourceUploadRef.current = createdData;
+                        if (createdRag?.text) ragUploadRef.current = createdRag;
+                        setPlanJson((prev) => ({
+                            ...(prev || {}),
+                            ...(createdData?.rows?.length ? { source_upload: createdData } : {}),
+                            ...(createdRag?.text ? { rag_upload: createdRag } : {}),
+                        }));
+                    }
+
                     if (data.event === 'app_definition_json' && data.data) {
                         setPlanJson(prev => ({ ...(prev || {}), app_definition: data.data }));
                         const pageCount = data.data?.pages?.length ?? 0;
@@ -1989,10 +2001,6 @@ const AppBuilder = ({ builderKind = BUILDER_KIND_APP }) => {
                     updateTitle={config.chatUpdateTitle}
                     welcomeMessage={config.chatWelcome}
                     showDomainSelector={isFullstackKind(config.kind)}
-                    needsPolicy={isFullstackKind(config.kind)}
-                    hasSavedData={Boolean(planJson?.source_upload?.rows?.length)}
-                    hasSavedRag={Boolean(planJson?.rag_upload?.text)}
-                    skipDocsCheck={sapProjectActive || (isFullstackKind(config.kind) && !selectedDomain)}
                     selectedDomain={selectedDomain}
                     promptTemplatesDomain={sapProjectActive ? AGENTIC_DOMAIN_SAP : selectedDomain}
                     onDomainChange={(domain) => {

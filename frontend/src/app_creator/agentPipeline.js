@@ -9,6 +9,9 @@ export const SAP_AGENT_PIPELINE_ORDER = [
 ];
 
 export const AGENT_PIPELINE_ORDER = [
+    'dataset_agent',
+    'rag_document_agent',
+    'dynamic_template_agent',
     'planner_agent',
     'styling_agent',
     'app_definition_agent',
@@ -32,6 +35,9 @@ export const AGENT_DISPLAY_NAMES = {
     sap_data_definition_agent: 'Data Definition Agent',
     sap_rag_agent: 'RAG Agent',
     sap_integration_agent: 'Integration Agent',
+    dynamic_template_agent: 'Template Agent',
+    dataset_agent: 'Dataset Agent',
+    rag_document_agent: 'RAG Document Agent',
     planner_agent: 'Planner Agent',
     styling_agent: 'Styling Agent',
     app_definition_agent: 'App Definition Agent',

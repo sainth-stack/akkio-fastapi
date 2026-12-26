@@ -228,6 +228,15 @@ async def answer_app_chat(
         system = ECOMMERCE_CHAT_SYSTEM_TEMPLATE.format(app_name=app_name, context=context)
     else:
         system = CHAT_SYSTEM_TEMPLATE.format(app_name=app_name, context=context)
+    rules = ""
+    meta = defn.get("meta") if isinstance(defn.get("meta"), dict) else {}
+    rules = str(meta.get("assistantInstructions") or "").strip()
+    if rules:
+        system += (
+            "\n\nFollow these assistant rules exactly. If the user pasted a resume or record, "
+            "use only that text plus the app data. If something is missing, say it is missing.\n"
+            + rules
+        )
 
     from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
     from llm_config import get_llm_config

@@ -281,10 +281,13 @@ def apply_uploaded_source(
 
     out = dict(defn)
     meta = dict(out.get("meta") or {})
+    generated = bool(upload.get("generated"))
+    # The pipeline treats these rows like an upload. The flag records that we created them.
     meta["dataSource"] = "upload"
     meta["dataTruth"] = "upload"
-    meta.setdefault("appName", "Uploaded data app")
-    meta["uploadedFile"] = str(upload.get("filename") or "pasted-table.csv")
+    meta["dataGenerated"] = generated
+    meta.setdefault("appName", "Generated data app" if generated else "Uploaded data app")
+    meta["uploadedFile"] = str(upload.get("filename") or ("generated-dataset.csv" if generated else "pasted-table.csv"))
     if requirement:
         meta["requirement"] = requirement
     meta["sourceDatasets"] = [
@@ -325,7 +328,7 @@ def apply_uploaded_source(
                     **block,
                     "dataKey": table_key,
                     "columns": column_defs,
-                    "title": block.get("title") or "Uploaded data",
+                    "title": block.get("title") or ("Generated dataset" if generated else "Uploaded data"),
                 }
                 bag[table_key] = rows
                 saw_table = True
@@ -338,7 +341,7 @@ def apply_uploaded_source(
             {
                 "id": "uploaded_table",
                 "type": "dataTable",
-                "title": "Uploaded data",
+                "title": "Generated dataset" if generated else "Uploaded data",
                 "dataKey": SOURCE_KEY,
                 "columns": column_defs,
             }
@@ -390,6 +393,7 @@ def apply_uploaded_source(
     meta = dict(out.get("meta") or {})
     meta["dataSource"] = "upload"
     meta["dataTruth"] = "upload"
+    meta["dataGenerated"] = bool(upload.get("generated"))
     meta["sourceDatasets"] = [
         {
             "id": "uploaded_template",

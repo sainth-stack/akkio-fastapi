@@ -177,6 +177,7 @@ async def generate_prd_step(request: GenRequest, current: CurrentUser = Depends(
             skip_plan=True,
             builder_kind=request.builder_kind,
             track=request.track,
+            domain=request.domain,
         ):
             yield event
 

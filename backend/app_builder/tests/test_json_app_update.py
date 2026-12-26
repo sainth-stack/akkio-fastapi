@@ -171,6 +171,8 @@ class TestPolicyDocument(unittest.TestCase):
         out = apply_rag_upload_to_definition(_app(), doc)
         self.assertEqual(out["meta"]["ragSource"], "generated")
         self.assertIn("AI-generated policy", uploaded_rag_chunks(out)[0][1])
+        self.assertTrue(any(page.get("id") == "policy" for page in out["pages"]))
+        self.assertTrue(any(item.get("pageId") == "policy" for item in out["navigation"]))
 
 
 if __name__ == "__main__":

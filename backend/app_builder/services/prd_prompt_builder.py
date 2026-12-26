@@ -232,9 +232,50 @@ def build_prd_prompts(
     requirement: str,
     *,
     fullstack_addendum: str = "",
+    domain: str = "",
+    template_brief: str = "",
 ) -> Tuple[str, str]:
     """Return (system_prompt, user_prompt) for PRD generation."""
     product_name = resolve_app_display_name(requirement=requirement)
+    if (domain or "").strip().lower() in {"others", "other", "general"}:
+        system_prompt = """You are a Product Requirements Document (PRD) specialist.
+Write a CLEAR, prompt-faithful PRD in Markdown. The user's prompt is the single source of truth.
+
+Rules:
+- Build the application the user asked for: timesheets, expenses, travel, resume review, or any other app.
+- Do not turn the app into manufacturing, inventory, plant maintenance, or a retail store.
+- Do not add login unless the user asked for it.
+- If the user gave rules, copy those rules into the PRD. Do not weaken them.
+- Use short sentences and bullet lists.
+
+Structure (use these headings exactly):
+
+# [Product Name]
+
+## Product Overview
+
+## Goals
+
+## Application Pages
+Use ### PageName for each page in the template brief. For each page include Purpose, and KPIs, Charts, or Table columns only when that page needs them.
+
+## Functional Requirements
+
+## Non-Functional Requirements
+"""
+        if fullstack_addendum:
+            system_prompt += "\n" + fullstack_addendum
+        user_prompt = f"""Write the PRD for this product.
+
+--- USER PROMPT (source of truth) ---
+{requirement.strip()}
+--- END PROMPT ---
+
+Product name: {product_name}
+
+{template_brief}
+"""
+        return system_prompt, user_prompt
     try:
         from app_builder.services.kpi_agents import is_ecommerce_storefront_prompt
 

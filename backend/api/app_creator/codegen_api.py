@@ -351,6 +351,10 @@ async def execute_code_generation(websocket: WebSocket, session_id: str):
             _track = "json_app"
             _domain = "sap"
             _force_json_app = True
+        elif _selected_domain in {"others", "other", "general"}:
+            _track = "json_app"
+            _domain = "others"
+            _force_json_app = True
         else:
             # Maintenance / multi-page dashboard prompts → json_app (not anomaly legacy or fullstack AI)
             try:
@@ -480,7 +484,10 @@ async def execute_code_generation(websocket: WebSocket, session_id: str):
                 architecture=architecture,
                 design_tokens=design_tokens,
                 app_name=display_name,
+                user_email=user_email,
+                model_name=model_name,
             )
+            plan_json_req = merged_plan
 
             if not files:
                 _err = "JSON app generation produced no files"

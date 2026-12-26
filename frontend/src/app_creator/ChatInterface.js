@@ -5,12 +5,6 @@ import SamplePromptTemplates from './SamplePromptTemplates';
 import { IconBadge, IoSend, IoSparkles, FaPenToSquare, IoCloudUploadOutline } from './AppBuilderIcons';
 import { apiFetch } from '../utils/api';
 import { parseDelimited, splitPromptAndTable } from './parseTable';
-import RequiredDocsDialog from './RequiredDocsDialog';
-
-// Prompts such as "Build … from the uploaded CSV only" cannot be built without the file.
-const DATA_FILE_ASK = /\b(?:upload(?:ed|ing)?|attach(?:ed)?|provided)\s+(?:\w+\s+){0,3}?(?:csv|excel|xlsx|xls|spreadsheet|sheet|data\s*file|dataset)\b|\b(?:my|this|the)\s+(?:\w+\s+)?(?:csv|excel|xlsx|spreadsheet|data\s*file|dataset)\b(?!\s+(?:export|download|report|template))|\b(?:csv|excel|xlsx|spreadsheet)\s+(?:only|file|upload)\b/i;
-
-export const promptNeedsDataFile = (text) => DATA_FILE_ASK.test(String(text || ''));
 
 const ChatInterface = ({
     onSendMessage,
@@ -28,16 +22,11 @@ const ChatInterface = ({
     title,
     updateTitle,
     welcomeMessage,
-    needsPolicy = false,
-    hasSavedData = false,
-    hasSavedRag = false,
-    skipDocsCheck = false,
 }) => {
     const [input, setInput] = useState("");
     const [attachment, setAttachment] = useState(null);
     const [ragAttachment, setRagAttachment] = useState(null);
     const [uploadError, setUploadError] = useState("");
-    const [docsPrompt, setDocsPrompt] = useState(null); // { text } while the missing-documents dialog is open
     const textareaRef = useRef(null);
     const messagesEndRef = useRef(null);
     const fileInputRef = useRef(null);
@@ -137,17 +126,6 @@ const ChatInterface = ({
             text = `Build the app using the uploaded knowledge document (${rag.filename}) for in-app RAG chat answers.`;
         }
         if (!text || inputDisabled) return;
-        const dataMissing = !upload && !hasSavedData;
-        const ragMissing = needsPolicy && !rag?.text && !hasSavedRag;
-        if (!isUpdateMode && !skipDocsCheck && (dataMissing || ragMissing)) {
-            // The dialog reads the attachment state, so a table pasted into the prompt goes there too.
-            if (upload && upload !== attachment) {
-                setAttachment(upload);
-                setInput(text);
-            }
-            setDocsPrompt({ text });
-            return;
-        }
         send(text, upload, rag);
     };
 
@@ -221,7 +199,7 @@ const ChatInterface = ({
                                 <IoCloudUploadOutline size={14} />
                                 <span>{msg.file.filename}</span>
                                 {msg.file.rows ? <span>· {msg.file.rows} rows</span> : null}
-                                {msg.file.rag ? <span>· {msg.file.ragGenerated ? 'Policy document created and approved' : 'RAG document'}</span> : null}
+                                {msg.file.rag ? <span>· {msg.file.ragGenerated ? 'Policy document created' : 'RAG document'}</span> : null}
                             </div>
                         )}
                         {isStreaming && msg.role === 'ai' && idx === messages.map(m => m.role).lastIndexOf('ai') && (
@@ -316,26 +294,6 @@ const ChatInterface = ({
                 )}
             </div>
 
-            {docsPrompt && (
-                <RequiredDocsDialog
-                    prompt={docsPrompt.text}
-                    data={attachment}
-                    rag={ragAttachment}
-                    dataRequired={promptNeedsDataFile(docsPrompt.text)}
-                    needsPolicy={needsPolicy}
-                    domain={selectedDomain}
-                    modelName={selectedModel}
-                    uploadError={uploadError}
-                    onUploadData={() => fileInputRef.current?.click()}
-                    onUploadRag={() => ragFileInputRef.current?.click()}
-                    onClose={() => setDocsPrompt(null)}
-                    onProceed={(rag) => {
-                        const { text } = docsPrompt;
-                        setDocsPrompt(null);
-                        send(text, attachment, rag);
-                    }}
-                />
-            )}
         </div>
     );
 };

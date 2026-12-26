@@ -143,8 +143,17 @@ class TestMockedGeneration(unittest.IsolatedAsyncioTestCase):
                     requirement="Inventory management with SKUs and warehouses", plan_json={}, project_name="offline-audit",
                 )
                 result = json.loads(files["frontend/src/mock/data.json"])
-                self.assertEqual(result["data"], definition.mock)
-                self.assertEqual(result["pages"][0]["blocks"][0]["type"], "dataTable")
+                rows = (result.get("data") or {}).get("source_uploaded_template") or []
+                self.assertGreaterEqual(len(rows), 4)
+                self.assertTrue((result.get("meta") or {}).get("dataGenerated"))
+                self.assertEqual((result.get("meta") or {}).get("uploadedFile"), "generated-dataset.csv")
+                self.assertTrue(any(page.get("id") == "policy" for page in result.get("pages") or []))
+                self.assertTrue(any(
+                    block.get("type") == "dataTable"
+                    for page in result.get("pages") or []
+                    for block in page.get("blocks") or []
+                    if isinstance(block, dict)
+                ))
             else:
                 result = await generate_app_definition_llm(
                     requirement="Inventory management with SKUs and warehouses"

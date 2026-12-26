@@ -13,6 +13,50 @@ No SAP similarity or community RAG.`,
     },
 ];
 
+export const OTHERS_PROMPT_TEMPLATES = [
+    {
+        id: 'timesheet_v1',
+        title: 'Timesheet',
+        subtitle: 'Hours, projects, approvals, and reports',
+        prompt: `Build a timesheet application.
+Employees record hours against a project and date. A manager approves or rejects submitted entries.
+Pages: Dashboard, Timesheets, Approvals, Reports.
+Show total hours, billable hours, pending approvals, and rejected entries.`,
+    },
+    {
+        id: 'expense_v1',
+        title: 'Expenses',
+        subtitle: 'Claims, approvals, and spend reports',
+        prompt: `Build an expense application.
+Employees submit claims with category, amount, date, and notes. A manager approves or rejects them.
+Pages: Dashboard, Expenses, Approvals, Reports.
+Show total expenses, pending amount, approved amount, and rejected claims.`,
+    },
+    {
+        id: 'travel_v1',
+        title: 'Travel management',
+        subtitle: 'Trip requests, approvals, and travel cost',
+        prompt: `Build a travel management application.
+Employees request trips with destination, dates, purpose, and estimated cost. A manager approves or rejects them.
+Pages: Dashboard, Trips, Approvals, Reports.
+Show open trips, pending approvals, estimated travel cost, and approved trips.`,
+    },
+    {
+        id: 'resume_review_v1',
+        title: 'Resume reviewer',
+        subtitle: 'Career coaching from the resume only',
+        prompt: `You are an expert resume reviewer and career coach.
+Analyze the resume and provide practical, honest, and helpful feedback.
+Do not invent experience, skills, companies, degrees, or achievements.
+Only use information present in the resume.
+If something is missing, say it is missing.
+Keep the feedback professional and constructive.
+Focus on improving the resume, not judging the person.
+This is career coaching feedback, not a hiring decision.
+Pages: Review, Review rules.`,
+    },
+];
+
 export const GENERAL_UPLOAD_PROMPT = {
     id: 'general_upload_v1',
     title: 'Any business data (upload)',

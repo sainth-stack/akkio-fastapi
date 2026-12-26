@@ -141,7 +141,7 @@ def _fill_rag_pages(
             pages.append(page)
             continue
         blob = f"{page.get('id') or ''} {page.get('title') or ''}".lower()
-        if not re.search(r"\brag\b|knowledge", blob):
+        if not re.search(r"\brag\b|knowledge|policy", blob):
             pages.append(page)
             continue
         pages.append(
@@ -162,6 +162,29 @@ def _fill_rag_pages(
                 ],
             }
         )
+    if not any(
+        isinstance(page, dict) and re.search(r"\brag\b|knowledge|policy", f"{page.get('id') or ''} {page.get('title') or ''}".lower())
+        for page in pages
+    ):
+        pages.append({
+            "id": "policy",
+            "title": title,
+            "blocks": [{
+                "type": "dataTable",
+                "title": title,
+                "dataKey": "rag_uploaded_knowledge",
+                "searchable": True,
+                "columns": [
+                    {"field": "record_id", "header": headers[0]},
+                    {"field": "problem", "header": headers[1]},
+                    {"field": "solution", "header": headers[2]},
+                ],
+            }],
+        })
+        nav = list(out.get("navigation") or [])
+        if not any(isinstance(item, dict) and item.get("pageId") == "policy" for item in nav):
+            nav.append({"label": "Policy", "path": "/policy", "pageId": "policy"})
+        out["navigation"] = nav
     out["pages"] = pages
     out["data"] = bag
     out["mock"] = dict(bag)
@@ -187,7 +210,7 @@ def apply_rag_upload_to_definition(
             {"record_id": f"Section {i + 1}", "problem": chunk.splitlines()[0][:240], "solution": chunk}
             for i, chunk in enumerate(chunk_text(text))
         ]
-        return _fill_rag_pages(out, rows, title="Policy document (AI-generated, approved by you)", headers=("Section", "Starts with", "Text"))
+        return _fill_rag_pages(out, rows, title="Policy document (AI-generated)", headers=("Section", "Starts with", "Text"))
     return _fill_rag_pages(out, _rag_entry_rows(text))
 
 

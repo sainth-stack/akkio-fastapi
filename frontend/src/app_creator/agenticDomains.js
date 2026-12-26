@@ -21,7 +21,7 @@ export const AGENTIC_DOMAINS = [
     {
         id: AGENTIC_DOMAIN_OTHERS,
         label: 'Others',
-        description: 'Any other data — IT tickets, customers, finance, upload CSV/Excel',
+        description: 'Any app you describe — timesheets, expenses, travel, resume review, and more',
     },
 ];
 

@@ -10,6 +10,7 @@ import {
     SAMPLE_PROMPT_TEMPLATES,
     SUPPORT_PROMPT_TEMPLATES,
     GENERAL_UPLOAD_PROMPT,
+    OTHERS_PROMPT_TEMPLATES,
 } from './utils/samplePromptTemplates';
 import { sapTemplatesForDomain } from './utils/sapPromptTemplates';
 import './SamplePromptTemplates.css';
@@ -19,7 +20,7 @@ function templatesForDomain(selectedDomain) {
         return sapTemplatesForDomain(AGENTIC_DOMAIN_SAP);
     }
     if (selectedDomain === AGENTIC_DOMAIN_OTHERS) {
-        return [...SUPPORT_PROMPT_TEMPLATES, GENERAL_UPLOAD_PROMPT];
+        return [...OTHERS_PROMPT_TEMPLATES, ...SUPPORT_PROMPT_TEMPLATES, GENERAL_UPLOAD_PROMPT];
     }
     if (selectedDomain === AGENTIC_DOMAIN_MANUFACTURING) {
         return SAMPLE_PROMPT_TEMPLATES;
