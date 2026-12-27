@@ -205,7 +205,24 @@ def generate_json_app_files(
             from app_builder.services.dynamic_template_agent import apply_dynamic_template
 
             dumped = apply_dynamic_template(dumped, template, requirement or "")
+        # Others does not require an upload. A file the user attached, or one
+        # created in the background during the build, still becomes the app data.
+        if isinstance(upload, dict) and upload.get("rows"):
+            dumped = apply_uploaded_source(
+                dumped,
+                upload,
+                requirement=requirement or "",
+                prd=prd_text or "",
+            )
+            dumped = apply_source_data_pipeline(
+                dumped,
+                requirement=requirement or "",
+                prd=prd_text or "",
+                seed_if_empty=False,
+                recompute_from_source=True,
+            )
         definition = AppDefinition.model_validate(dumped)
+        dumped = definition.model_dump(mode="json")
     elif isinstance(upload, dict) and upload.get("rows"):
         dumped = apply_uploaded_source(
             dumped,
@@ -234,7 +251,9 @@ def generate_json_app_files(
 
         dumped = apply_kpi_agents(dumped, requirement=requirement or "", prd=prd_text or "")
     # Source upload rebuilds the screens, so the policy page is attached after that.
-    if not others_app and isinstance(rag_upload, dict) and str(rag_upload.get("text") or "").strip():
+    # Others keeps the same rule: the policy is optional, and a background-created
+    # document is attached after the template so the assistant can answer from it.
+    if isinstance(rag_upload, dict) and str(rag_upload.get("text") or "").strip():
         from app_builder.services.prompt_rag_upload import apply_rag_upload_to_definition
 
         dumped = apply_rag_upload_to_definition(dumped, rag_upload)
@@ -360,7 +379,9 @@ async def run_json_app_codegen(
 
     others = selected_domain in {"others", "other", "general"}
     docs_task = None
-    if not is_sap and not others:
+    # Documents are optional. Missing ones are created in the background after the
+    # user asks for the build, including for Others. Nothing is created before that.
+    if not is_sap:
         from app_builder.services.missing_build_docs import create_missing_build_docs
 
         docs_task = asyncio.create_task(create_missing_build_docs(
@@ -462,7 +483,7 @@ async def run_json_app_codegen(
             resolve_coro=_resolve,
         )
 
-    if docs_task is not None and not others:
+    if docs_task is not None:
         try:
             created_plan = await docs_task
             if created_plan.get("source_upload"):
@@ -476,6 +497,42 @@ async def run_json_app_codegen(
                     plan_json["rag_upload"] = merged_plan["rag_upload"]
         except Exception as exc:
             logger.warning("[json_app] missing dataset or RAG document was not created: %s", exc)
+
+    if others:
+        from app_builder.services.dynamic_template_agent import (
+            TEMPLATE_AGENT,
+            apply_dynamic_template,
+            build_dynamic_template,
+        )
+
+        await emit({
+            "event": "agent_start",
+            "agent": TEMPLATE_AGENT,
+            "message": "Creating a template from your request.",
+        })
+        template = merged_plan.get("dynamic_template") if isinstance(merged_plan.get("dynamic_template"), dict) else None
+        if not template or not template.get("pages"):
+            llm = None
+            if use_llm:
+                try:
+                    from llm_helper import get_llm_for_user
+
+                    llm = get_llm_for_user(user_email=user_email, model_name=model_name, temperature=0.2, streaming=False)
+                except Exception as exc:
+                    logger.warning("[json_app] template model unavailable: %s", exc)
+            template = await build_dynamic_template(requirement, llm=llm, use_llm=use_llm and llm is not None)
+        merged_plan["dynamic_template"] = template
+        if isinstance(plan_json, dict):
+            plan_json["dynamic_template"] = template
+        definition = AppDefinition.model_validate(
+            apply_dynamic_template(definition.model_dump(mode="json"), template, requirement)
+        )
+        await emit({
+            "event": "agent_complete",
+            "agent": TEMPLATE_AGENT,
+            "message": f"{template.get('appName')} template applied: "
+            + ", ".join(page.get("title") or "" for page in template.get("pages") or []),
+        })
 
     upload = merged_plan.get("source_upload") if isinstance(merged_plan, dict) else None
     if isinstance(upload, dict) and upload.get("rows"):
@@ -521,42 +578,6 @@ async def run_json_app_codegen(
             )
         except Exception as exc:
             logger.warning("[json_app] uploaded RAG document was not applied: %s", exc)
-
-    if others:
-        from app_builder.services.dynamic_template_agent import (
-            TEMPLATE_AGENT,
-            apply_dynamic_template,
-            build_dynamic_template,
-        )
-
-        await emit({
-            "event": "agent_start",
-            "agent": TEMPLATE_AGENT,
-            "message": "Creating a template from your request.",
-        })
-        template = merged_plan.get("dynamic_template") if isinstance(merged_plan.get("dynamic_template"), dict) else None
-        if not template or not template.get("pages"):
-            llm = None
-            if use_llm:
-                try:
-                    from llm_helper import get_llm_for_user
-
-                    llm = get_llm_for_user(user_email=user_email, model_name=model_name, temperature=0.2, streaming=False)
-                except Exception as exc:
-                    logger.warning("[json_app] template model unavailable: %s", exc)
-            template = await build_dynamic_template(requirement, llm=llm, use_llm=use_llm and llm is not None)
-        merged_plan["dynamic_template"] = template
-        if isinstance(plan_json, dict):
-            plan_json["dynamic_template"] = template
-        definition = AppDefinition.model_validate(
-            apply_dynamic_template(definition.model_dump(mode="json"), template, requirement)
-        )
-        await emit({
-            "event": "agent_complete",
-            "agent": TEMPLATE_AGENT,
-            "message": f"{template.get('appName')} template applied: "
-            + ", ".join(page.get("title") or "" for page in template.get("pages") or []),
-        })
 
     if not is_sap and not others:
         try:

@@ -78,6 +78,37 @@ class TestMissingBuildDocs(unittest.TestCase):
         self.assertGreaterEqual(len(data["rows"]), 4)
         self.assertTrue(data["generated"])
 
+    def test_others_build_creates_missing_docs_in_background(self):
+        from unittest.mock import AsyncMock, patch
+
+        from app_builder.services.json_app_generator import run_json_app_codegen
+
+        events = []
+
+        async def on_event(payload):
+            events.append(payload)
+
+        with patch("app_builder.services.json_app_codegen_pipeline._tick", new=AsyncMock()):
+            files = asyncio.run(run_json_app_codegen(
+                requirement="Build a timesheet application",
+                plan_json={"blueprint": {"selected_domain": "others", "domain": "others"}},
+                project_name="others-docs",
+                on_event=on_event,
+                use_llm=False,
+            ))
+
+        agents = [event.get("agent") for event in events if event.get("event") == "agent_start"]
+        self.assertIn("dataset_agent", agents)
+        self.assertIn("rag_document_agent", agents)
+        self.assertTrue(any(event.get("event") == "required_docs_ready" for event in events))
+
+        payload = json.loads(files["frontend/src/mock/data.json"])
+        self.assertEqual((payload.get("meta") or {}).get("domain"), "others")
+        self.assertTrue((payload.get("meta") or {}).get("ragDocuments"))
+        self.assertTrue(any(page.get("id") == "policy" for page in payload.get("pages") or []))
+        rows = (payload.get("data") or {}).get("source_uploaded_template") or []
+        self.assertGreaterEqual(len(rows), 4)
+
 
 if __name__ == "__main__":
     unittest.main()
