@@ -103,11 +103,23 @@ class TestMissingBuildDocs(unittest.TestCase):
         self.assertTrue(any(event.get("event") == "required_docs_ready" for event in events))
 
         payload = json.loads(files["frontend/src/mock/data.json"])
-        self.assertEqual((payload.get("meta") or {}).get("domain"), "others")
-        self.assertTrue((payload.get("meta") or {}).get("ragDocuments"))
-        self.assertTrue(any(page.get("id") == "policy" for page in payload.get("pages") or []))
-        rows = (payload.get("data") or {}).get("source_uploaded_template") or []
+        meta = payload.get("meta") or {}
+        self.assertEqual(meta.get("domain"), "others")
+        self.assertTrue(meta.get("ragDocuments"))
+        self.assertFalse(meta.get("agents"))
+        self.assertNotIn("kpi_agents", meta.get("capabilities") or [])
+        page_ids = [page.get("id") for page in payload.get("pages") or []]
+        self.assertEqual(page_ids, ["dashboard", "timesheets", "approvals", "reports"])
+        self.assertFalse(any(str(page_id).startswith("agent_") for page_id in page_ids))
+        self.assertNotIn("policy", page_ids)
+        timesheets = next(page for page in payload["pages"] if page.get("id") == "timesheets")
+        self.assertTrue(any(block.get("type") == "dataTable" for block in timesheets.get("blocks") or []))
+        rows = (payload.get("data") or {}).get("others_records") or []
         self.assertGreaterEqual(len(rows), 4)
+        self.assertIn("hours", rows[0])
+        self.assertNotIn("source_uploaded_template", payload.get("data") or {})
+        self.assertEqual((meta.get("recordModel") or {}).get("createPageIds"), ["timesheets"])
+        self.assertIn("frontend/src/renderer/RecordsWorkspace.tsx", files)
 
 
 if __name__ == "__main__":

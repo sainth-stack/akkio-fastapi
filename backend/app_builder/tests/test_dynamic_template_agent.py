@@ -40,6 +40,15 @@ class TestDynamicTemplateAgent(unittest.TestCase):
         self.assertEqual([page["title"] for page in app["pages"]], ["Dashboard", "Timesheets", "Approvals", "Reports"])
         self.assertGreaterEqual(len(app["data"]["others_records"]), 4)
         self.assertNotIn("predict", app["meta"]["capabilities"])
+        self.assertNotIn("kpi_agents", app["meta"]["capabilities"])
+        timesheets = next(page for page in app["pages"] if page["id"] == "timesheets")
+        approvals = next(page for page in app["pages"] if page["id"] == "approvals")
+        self.assertTrue(any(block.get("type") == "dataTable" for block in timesheets["blocks"]))
+        self.assertTrue(any(block.get("type") == "dataTable" for block in approvals["blocks"]))
+        self.assertTrue(all(str(row.get("status") or "").lower() in {"submitted", "pending", "draft"} for row in app["data"]["others_approvals"]))
+        self.assertIn("local_records", app["meta"]["capabilities"])
+        self.assertEqual(app["meta"]["recordModel"]["createPageIds"], ["timesheets"])
+        self.assertEqual(app["meta"]["recordModel"]["idField"], "entry_id")
 
     def test_others_prd_does_not_use_inventory_defaults(self):
         system, user = build_prd_prompts(

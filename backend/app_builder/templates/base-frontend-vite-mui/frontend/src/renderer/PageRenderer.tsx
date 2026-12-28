@@ -4,6 +4,9 @@ import { shouldShowPageSubtitle } from './displayUtils';
 import { PageFilterProvider } from './PageFilterContext';
 import { useAppDefinition } from './useAppDefinition';
 import { DataUploadHint } from '../components/data/DataUploadButton';
+import RecordsWorkspace from './RecordsWorkspace';
+import ReviewWorkspace from './ReviewWorkspace';
+import { reviewModelOf } from './reviewStore';
 
 type Block = Record<string, unknown>;
 
@@ -47,6 +50,14 @@ export default function PageRenderer({ pageId }: { pageId: string }) {
     return <Typography color="error">Unknown page: {pageId}</Typography>;
   }
 
+  if (reviewModelOf(definition)) {
+    return (
+      <Box sx={{ maxWidth: 1100, mx: 'auto' }}>
+        <ReviewWorkspace pageId={pageId} />
+      </Box>
+    );
+  }
+
   const segments = segmentBlocks(page.blocks);
   const showSubtitle = shouldShowPageSubtitle(page.subtitle, page.title);
   const isDashboard =
@@ -56,6 +67,7 @@ export default function PageRenderer({ pageId }: { pageId: string }) {
   const isSapDomain =
     definition.meta?.domain === 'sap' ||
     (definition.meta?.capabilities || []).includes('sap_similar_tickets');
+  const isOthersApp = ['others', 'other', 'general'].includes(String(definition.meta?.domain || '').toLowerCase());
 
   const agent =
     page.kind === 'agent' || pageId.startsWith('agent_')
@@ -66,7 +78,7 @@ export default function PageRenderer({ pageId }: { pageId: string }) {
   return (
     <PageFilterProvider>
       <Box sx={{ maxWidth: 1440, mx: 'auto' }}>
-        {isDashboard && !isSapDomain ? <DataUploadHint /> : null}
+        {isDashboard && !isSapDomain && !isOthersApp ? <DataUploadHint /> : null}
         {agent ? (
           <Paper
             elevation={0}
@@ -107,6 +119,7 @@ export default function PageRenderer({ pageId }: { pageId: string }) {
             ) : null}
           </Paper>
         ) : null}
+        {isOthersApp ? <RecordsWorkspace pageId={pageId} /> : null}
         {showSubtitle && !agent ? (
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2.5 }}>
             {page.subtitle}

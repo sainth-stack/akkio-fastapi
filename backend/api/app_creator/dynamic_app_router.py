@@ -2,6 +2,7 @@
 Dynamic CRUD and LLM proxy for generated apps.
 Single backend serves all projects via config-driven routes.
 """
+import asyncio
 import json
 import logging
 import os
@@ -199,7 +200,9 @@ async def _dispatch_custom_endpoint(project_id: str, action: str, body: Dict[str
 
 # --- App assistant (must register before /{collection} CRUD or "chat" is treated as a table) ---
 
-_RESERVED_PATH_SEGMENTS = frozenset({"chat", "llm", "predict", "observability", "compute", "tickets"})
+_RESERVED_PATH_SEGMENTS = frozenset(
+    {"chat", "llm", "predict", "observability", "compute", "tickets", "document-review"}
+)
 
 
 class LLMRequest(BaseModel):
@@ -306,6 +309,78 @@ async def app_data_chat(
             status_code=503,
             detail="Chat failed. Check server logs and LLM API keys in akkio-fastapi/.env.",
         ) from e
+
+
+class DocumentQuestionRequest(BaseModel):
+    text: str
+    question: str
+    history: List[Dict[str, str]] = []
+
+
+def _review_app_definition(project_id: str) -> Dict[str, Any]:
+    """Rules come from the saved app, not the browser, so this is not an open model proxy."""
+    from app_builder.services.document_review_agent import review_model_of
+
+    defn = load_project_app_definition(project_id)
+    if not defn or not review_model_of(defn):
+        raise HTTPException(status_code=404, detail="This app does not review documents. Build it again to add the reviewer.")
+    return defn
+
+
+def _review_http_error(exc: Exception) -> HTTPException:
+    from app_builder.services.document_review_agent import ReviewInputError, ReviewModelError
+
+    if isinstance(exc, ReviewInputError):
+        return HTTPException(status_code=400, detail=str(exc))
+    if isinstance(exc, ReviewModelError):
+        return HTTPException(status_code=502, detail=str(exc))
+    # The document is personal, so only the error type is logged.
+    logger.error("[document review] failed: %s", type(exc).__name__)
+    return HTTPException(status_code=503, detail="The reviewer is not available right now. Try again in a minute.")
+
+
+@router.post("/{project_id}/document-review")
+async def review_uploaded_document(
+    project_id: str,
+    request: Request,
+    file: Optional[UploadFile] = File(None),
+    text: str = Form(""),
+    target_role: str = Form(""),
+    job_description: str = Form(""),
+):
+    """Review an uploaded or pasted document under the app's rules. The document is not stored."""
+    await _optional_project_access(project_id, request, None)
+    defn = _review_app_definition(project_id)
+    from app_builder.services.document_review_agent import (
+        MAX_FILE_BYTES,
+        extract_document_text,
+        review_document,
+    )
+
+    try:
+        if file is not None and file.filename:
+            raw = await file.read(MAX_FILE_BYTES + 1)
+            text = await asyncio.to_thread(extract_document_text, file.filename, raw)
+        result = await review_document(
+            defn, text, target_role=target_role, job_description=job_description
+        )
+    except Exception as exc:
+        raise _review_http_error(exc) from exc
+    return JSONResponse(content=result)
+
+
+@router.post("/{project_id}/document-review/ask")
+async def ask_about_document(project_id: str, body: DocumentQuestionRequest, request: Request):
+    """Answer a follow-up question using only the reviewed document."""
+    await _optional_project_access(project_id, request, None)
+    defn = _review_app_definition(project_id)
+    from app_builder.services.document_review_agent import answer_document_question
+
+    try:
+        answer = await answer_document_question(defn, body.text, body.question, body.history)
+    except Exception as exc:
+        raise _review_http_error(exc) from exc
+    return JSONResponse(content={"content": answer})
 
 
 class PredictRequest(BaseModel):

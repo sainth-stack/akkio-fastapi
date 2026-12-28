@@ -43,7 +43,8 @@ export default function DataUploadButton() {
   const caps = definition.meta?.capabilities || [];
   const isSapTickets =
     definition.meta?.domain === 'sap' || caps.includes('sap_similar_tickets');
-  if (isSapTickets) {
+  const isOthersApp = ['others', 'other', 'general'].includes(String(definition.meta?.domain || '').toLowerCase());
+  if (isSapTickets || isOthersApp) {
     return null;
   }
 

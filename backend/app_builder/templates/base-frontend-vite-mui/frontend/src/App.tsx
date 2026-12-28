@@ -10,6 +10,7 @@ import SimilarTicketsPage from './pages/SimilarTicketsPage';
 import { AppDefinitionProvider, useAppDefinition } from './renderer/useAppDefinition';
 import { createAppTheme } from './theme/createAppTheme';
 import AppChatAssistant from './components/chat/AppChatAssistant';
+import { reviewModelOf } from './renderer/reviewStore';
 import {
   isCreateTicketNavItem,
   isObservabilityNavItem,
@@ -59,7 +60,10 @@ function AppShellLayout() {
         pageTitle={activeNav?.label || page?.title}
         shellVariant={shellVariant}
       />
-      <AppChatAssistant definition={definition} pageId={page?.id} pageTitle={page?.title} />
+      {/* Review apps answer questions next to the review, where the document is known. */}
+      {reviewModelOf(definition) ? null : (
+        <AppChatAssistant definition={definition} pageId={page?.id} pageTitle={page?.title} />
+      )}
     </>
   );
 }

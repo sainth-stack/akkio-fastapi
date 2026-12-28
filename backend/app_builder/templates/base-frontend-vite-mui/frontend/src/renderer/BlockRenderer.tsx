@@ -19,7 +19,25 @@ import { normalizeBlock } from './blockNormalize';
 import { resolveRowKey, resolveXAxisKey } from './chartUtils';
 import { usePageFilters } from './PageFilterContext';
 import { useChartPalette } from '../theme/useChartPalette';
+import { recordModelOf } from './localRecords';
+import { useAppDefinition } from './useAppDefinition';
+import { Button, Stack } from '@mui/material';
 import SapCommunityFeed from '../components/sap/SapCommunityFeed';
+
+function ApprovalButtons({ recordId }: { recordId: string }) {
+  const { setRecordStatus } = useAppDefinition();
+  if (!recordId) return null;
+  return (
+    <Stack direction="row" spacing={1}>
+      <Button size="small" variant="contained" onClick={() => setRecordStatus(recordId, 'Approved')}>
+        Approve
+      </Button>
+      <Button size="small" color="inherit" onClick={() => setRecordStatus(recordId, 'Rejected')}>
+        Reject
+      </Button>
+    </Stack>
+  );
+}
 
 type Block = Record<string, unknown>;
 
@@ -283,6 +301,8 @@ export default function BlockRenderer({
     const rows = filterRows(Array.isArray(rawRows) ? rawRows : [], filters);
     const rowKey = resolveRowKey(rows, columns, normalized.rowKey as string | undefined);
     const detailView = Boolean(normalized.detailView);
+    const model = recordModelOf(definition);
+    const approvalActions = Boolean(model?.statusField) && pageId === 'approvals';
     return (
       <Box sx={{ mb: 3 }}>
         {displayTitle ? (
@@ -291,15 +311,24 @@ export default function BlockRenderer({
           </Typography>
         ) : null}
         <DataTable
-          columns={columns.map((c) => ({
+          columns={[
+            ...columns.map((c) => ({
             field: c.field as keyof Record<string, unknown>,
             header: c.header,
             align: c.align as 'left' | 'center' | 'right' | undefined,
             renderCell:
               c.variant === 'status' || c.field.toLowerCase().includes('status') || c.field.toLowerCase() === 'severity'
-                ? (value) => <StatusChip status={String(value)} size="small" />
+                ? (value: unknown) => <StatusChip status={String(value)} size="small" />
                 : undefined,
-          }))}
+          })),
+            ...(approvalActions && model ? [{
+              field: '__actions' as keyof Record<string, unknown>,
+              header: 'Decision',
+              renderCell: (_value: unknown, row: Record<string, unknown>) => (
+                <ApprovalButtons recordId={String(row[model.idField] || '')} />
+              ),
+            }] : []),
+          ]}
           rows={rows}
           rowKey={rowKey as keyof Record<string, unknown> | undefined}
           searchable={Boolean(normalized.searchable ?? true)}

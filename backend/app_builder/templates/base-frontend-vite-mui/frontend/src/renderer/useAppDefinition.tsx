@@ -9,6 +9,13 @@ import {
 } from 'react';
 import definitionJson from '../mock/data.json';
 import { getAkkioAccessToken, getAkkioApiBase } from './akkioApi';
+import {
+  applyRowsToDefinition,
+  loadStoredRows,
+  nextRecordId,
+  recordModelOf,
+  saveStoredRows,
+} from './localRecords';
 
 export interface AppDefinition {
   version: number;
@@ -85,6 +92,8 @@ type AppDefinitionContextValue = {
   /** Optional: fetch latest from GET /definition (off by default on app load). */
   refreshDefinition: () => Promise<void>;
   importTargets: ImportTarget[];
+  createRecord: (values: Record<string, unknown>) => void;
+  setRecordStatus: (recordId: string, status: string) => void;
 };
 
 const AppDefinitionContext = createContext<AppDefinitionContextValue | null>(null);
@@ -117,9 +126,14 @@ function collectImportTargets(defn: AppDefinition): ImportTarget[] {
   return targets;
 }
 
+function withStoredRecords(definition: AppDefinition): AppDefinition {
+  const stored = loadStoredRows(definition);
+  return stored ? applyRowsToDefinition(definition, stored) : definition;
+}
+
 export function AppDefinitionProvider({ children }: { children: ReactNode }) {
   const staticDef = definitionJson as AppDefinition;
-  const [definition, setDefinition] = useState<AppDefinition>(staticDef);
+  const [definition, setDefinition] = useState<AppDefinition>(() => withStoredRecords(staticDef));
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -128,11 +142,41 @@ export function AppDefinitionProvider({ children }: { children: ReactNode }) {
     setError(null);
   }, []);
 
+  const createRecord = useCallback((values: Record<string, unknown>) => {
+    setDefinition((prev) => {
+      const model = recordModelOf(prev);
+      if (!model) return prev;
+      const current = ((prev.data || prev.mock || {})[model.dataKey] as Array<Record<string, unknown>>) || [];
+      const row: Record<string, unknown> = {};
+      for (const column of model.columns) row[column] = values[column] ?? '';
+      row[model.idField] = values[model.idField] || nextRecordId(current, model.idField);
+      if (model.statusField && !row[model.statusField]) row[model.statusField] = 'Submitted';
+      const rows = [row, ...current];
+      const next = applyRowsToDefinition(prev, rows);
+      saveStoredRows(next, rows);
+      return next;
+    });
+  }, []);
+
+  const setRecordStatus = useCallback((recordId: string, status: string) => {
+    setDefinition((prev) => {
+      const model = recordModelOf(prev);
+      if (!model) return prev;
+      const current = ((prev.data || prev.mock || {})[model.dataKey] as Array<Record<string, unknown>>) || [];
+      const rows = current.map((row) => (
+        String(row[model.idField]) === String(recordId) ? { ...row, [model.statusField || 'status']: status } : row
+      ));
+      const next = applyRowsToDefinition(prev, rows);
+      saveStoredRows(next, rows);
+      return next;
+    });
+  }, []);
+
   const recomputeFromSource = useCallback(async () => {
     const base = getAkkioApiBase();
     if (!base) return;
     const model = staticDef.meta?.dataModel || '';
-    if (model !== 'source_compute_v1') return;
+    if (model !== 'source_compute_v1' || recordModelOf(staticDef)) return;
     setLoading(true);
     setError(null);
     try {
@@ -195,10 +239,10 @@ export function AppDefinitionProvider({ children }: { children: ReactNode }) {
         throw new Error(`Could not load app data (${res.status})`);
       }
       const data = (await res.json()) as AppDefinition;
-      setDefinition(data);
+      setDefinition(withStoredRecords(data));
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to load definition');
-      setDefinition(staticDef);
+      setDefinition(withStoredRecords(staticDef));
     } finally {
       setLoading(false);
     }
@@ -217,8 +261,10 @@ export function AppDefinitionProvider({ children }: { children: ReactNode }) {
       applyDefinition,
       refreshDefinition,
       importTargets,
+      createRecord,
+      setRecordStatus,
     }),
-    [definition, loading, error, applyDefinition, refreshDefinition, importTargets],
+    [definition, loading, error, applyDefinition, refreshDefinition, importTargets, createRecord, setRecordStatus],
   );
 
   return <AppDefinitionContext.Provider value={value}>{children}</AppDefinitionContext.Provider>;
@@ -235,6 +281,8 @@ export function useAppDefinition(): AppDefinitionContextValue {
       applyDefinition: () => {},
       refreshDefinition: async () => {},
       importTargets: collectImportTargets(definition),
+      createRecord: () => {},
+      setRecordStatus: () => {},
     };
   }
   return ctx;

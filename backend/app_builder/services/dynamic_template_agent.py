@@ -139,8 +139,47 @@ def _travel() -> Dict[str, Any]:
     return _workflow("Travel", "Request, approve, and track business travel.", pages, columns, samples)
 
 
+_REVIEW_LABELS = ("resume", "cover letter", "contract", "proposal", "essay")
+
+
+def is_review_request(requirement: str) -> bool:
+    """True when the app reviews a document the end user brings, so it needs no sample dataset."""
+    return fallback_template(requirement).get("kind") == "review"
+
+
+def _review_label(template: Dict[str, Any]) -> str:
+    title = f"{template.get('appName') or ''} {template.get('summary') or ''}".lower()
+    if re.search(r"\bcv\b|curriculum vitae", title):
+        return "resume"
+    return next((label for label in _REVIEW_LABELS if label in title), "document")
+
+
+def _rule_lines(rules: str) -> List[str]:
+    """One entry per rule, without headings, bullets, or the page list."""
+    lines = []
+    for line in (rules or "").splitlines():
+        text = re.sub(r"^\s*(?:[-*\u2022]|\d+[.)])\s*", "", line).strip()
+        if text and not text.endswith(":") and not re.match(r"pages?\s*:|you are an? ", text, re.I):
+            lines.append(text)
+    return lines
+
+
+def _review_pages(template: Dict[str, Any], label: str) -> List[Dict[str, Any]]:
+    return [
+        {"id": "review", "title": "Review", "purpose": f"Upload a {label} and get feedback"},
+        {"id": "saved_reviews", "title": "Saved reviews", "purpose": "Reviews saved in this browser"},
+        {"id": "rules", "title": "Review rules", "purpose": "The rules the reviewer follows"},
+    ]
+
+
 def _resume_rules(requirement: str) -> str:
     text = (requirement or "").strip()
+    # A pasted prompt can stop partway through this closing line.
+    text = re.sub(
+        r"(This is career coaching) feed\w*$",
+        r"\1 feedback, not a hiring decision.",
+        text,
+    )
     if re.search(r"do not invent|only use information present|career coach|resume", text, re.I) and len(text) > 80:
         return text
     return (
@@ -161,12 +200,26 @@ def _resume(requirement: str) -> Dict[str, Any]:
         "kind": "review",
         "summary": "Review a resume and give career-coaching feedback using only what the resume contains.",
         "pages": [
-            {"id": "review", "title": "Review", "purpose": "Paste a resume and ask for feedback", "kpis": [], "columns": [], "charts": []},
-            {"id": "rules", "title": "Review rules", "purpose": "The rules the reviewer must follow", "kpis": [], "columns": [], "charts": []},
+            {"id": "review", "title": "Review", "purpose": "Upload a resume and get feedback", "kpis": [], "columns": [], "charts": []},
+            {"id": "saved_reviews", "title": "Saved reviews", "purpose": "Reviews saved in this browser", "kpis": [], "columns": [], "charts": []},
+            {"id": "rules", "title": "Review rules", "purpose": "The rules the reviewer follows", "kpis": [], "columns": [], "charts": []},
         ],
         "columns": [],
         "rows": [],
         "assistantInstructions": rules,
+        "generated": True,
+    }
+
+
+def _document_review(requirement: str, label: str) -> Dict[str, Any]:
+    return {
+        "appName": f"{label.title()} Review",
+        "kind": "review",
+        "summary": f"Review a {label} and give feedback using only what the {label} contains.",
+        "pages": _review_pages({}, label),
+        "columns": [],
+        "rows": [],
+        "assistantInstructions": (requirement or "").strip()[:8000],
         "generated": True,
     }
 
@@ -201,6 +254,9 @@ def fallback_template(requirement: str) -> Dict[str, Any]:
         return _expense()
     if re.search(r"\btravel\b|\btrip\b|itinerary", text):
         return _travel()
+    reviewed = re.search(r"\b(cover letter|contract|proposal|essay)s?\b", text)
+    if reviewed and re.search(r"\breview(?:s|er|ing)?\b|\bfeedback\b|\banaly[sz]e", text):
+        return _document_review(requirement, reviewed.group(1))
     return _generic(requirement)
 
 
@@ -307,6 +363,11 @@ def template_prd_brief(template: Dict[str, Any]) -> str:
 
 def apply_dynamic_template(defn: Dict[str, Any], template: Dict[str, Any], requirement: str = "") -> Dict[str, Any]:
     """Replace screens and sample data with the Others template. Theme is kept."""
+    is_review = template.get("kind") == "review"
+    review_label = _review_label(template) if is_review else ""
+    if is_review:
+        # Review apps work on the document the end user brings: no tables and no sample records.
+        template = {**template, "pages": _review_pages(template, review_label), "columns": [], "rows": []}
     out = dict(defn)
     meta = dict(out.get("meta") or {})
     meta["appName"] = template.get("appName") or meta.get("appName") or "Workspace"
@@ -314,10 +375,20 @@ def apply_dynamic_template(defn: Dict[str, Any], template: Dict[str, Any], requi
     meta["description"] = template.get("summary") or meta.get("description") or ""
     meta["requirement"] = requirement or meta.get("requirement") or ""
     meta["assistantInstructions"] = template.get("assistantInstructions") or ""
-    caps = [c for c in (meta.get("capabilities") or []) if c not in {"predict"}]
+    # Others apps are ordinary business screens. Manufacturing extras stay off:
+    # no KPI agent pages, no predict, and no RAG export chrome.
+    caps = [
+        c for c in (meta.get("capabilities") or [])
+        if c not in {"predict", "kpi_agents", "rag_export", "llm_observability"}
+    ]
     if "rag_chat" not in caps:
         caps.append("rag_chat")
+    if is_review:
+        caps = [c for c in caps if c != "local_records"] + ([] if "document_review" in caps else ["document_review"])
+    elif "local_records" not in caps:
+        caps.append("local_records")
     meta["capabilities"] = caps
+    meta.pop("agents", None)
     columns = [str(c) for c in (template.get("columns") or []) if str(c).strip()]
     rows = template.get("rows") if isinstance(template.get("rows"), list) else []
     column_defs = [{"field": col, "header": col.replace("_", " ").title()} for col in columns]
@@ -330,7 +401,7 @@ def apply_dynamic_template(defn: Dict[str, Any], template: Dict[str, Any], requi
         blocks: List[Dict[str, Any]] = []
         if page.get("purpose"):
             blocks.append({"type": "text", "content": str(page["purpose"])})
-        if template.get("kind") == "review" and template.get("assistantInstructions") and pid in {"rules", "review"}:
+        if is_review and template.get("assistantInstructions") and pid == "rules":
             blocks.append({"type": "text", "content": str(template["assistantInstructions"])})
         kpis = page.get("kpis") or []
         if kpis and rows:
@@ -357,11 +428,20 @@ def apply_dynamic_template(defn: Dict[str, Any], template: Dict[str, Any], requi
                 "height": 280,
             })
         page_columns = page.get("columns") or columns
-        if page_columns and rows and template.get("kind") != "review":
+        page_rows = rows
+        page_key = data_key
+        if pid == "approvals":
+            page_rows = [
+                row for row in rows
+                if str(row.get("status") or "").lower() in {"submitted", "pending", "draft"}
+            ]
+            page_key = "others_approvals"
+            bag[page_key] = page_rows
+        if page_columns and template.get("kind") != "review" and (page_rows or pid == "approvals" or rows):
             blocks.append({
                 "type": "dataTable",
                 "title": page.get("title") or "Records",
-                "dataKey": data_key,
+                "dataKey": page_key,
                 "searchable": True,
                 "columns": [{"field": col, "header": col.replace("_", " ").title()} for col in page_columns],
             })
@@ -374,6 +454,39 @@ def apply_dynamic_template(defn: Dict[str, Any], template: Dict[str, Any], requi
             "icon": "Dashboard" if index == 0 else "Article",
             "pageId": pid,
         })
+    if template.get("kind") != "review" and columns:
+        create_pages = [
+            _slug(str(page.get("id") or page.get("title") or ""))
+            for page in (template.get("pages") or [])
+            if _slug(str(page.get("id") or page.get("title") or "")) not in {"dashboard", "approvals", "reports", "review", "rules"}
+        ]
+        meta["recordModel"] = {
+            "dataKey": data_key,
+            "approvalsKey": "others_approvals",
+            "idField": columns[0],
+            "statusField": "status" if "status" in columns else "",
+            "columns": columns,
+            "createPageIds": create_pages or ["dashboard"],
+            "createLabel": f"New {str(template.get('appName') or 'record').rstrip('s').lower()}",
+            "seed": f"{template.get('appName') or 'app'}:{len(rows)}:{rows[0].get(columns[0], '') if rows else ''}",
+            "pages": [
+                {
+                    "id": _slug(str(page.get("id") or page.get("title") or "")),
+                    "kpis": page.get("kpis") or [],
+                    "charts": page.get("charts") or [],
+                }
+                for page in (template.get("pages") or [])
+            ],
+        }
+    if is_review:
+        meta["reviewModel"] = {
+            "reviewPageId": "review",
+            "savedPageId": "saved_reviews",
+            "rulesPageId": "rules",
+            "documentLabel": review_label,
+            "jobMatch": review_label in {"resume", "cover letter"},
+            "rules": _rule_lines(str(template.get("assistantInstructions") or "")),
+        }
     if template.get("assistantInstructions"):
         rules = str(template["assistantInstructions"])
         meta["ragDocuments"] = [{
@@ -391,6 +504,50 @@ def apply_dynamic_template(defn: Dict[str, Any], template: Dict[str, Any], requi
     return out
 
 
+def attach_others_knowledge(defn: Dict[str, Any], upload: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Keep the policy for the in-app assistant. Do not add a records-table Policy page."""
+    if not isinstance(upload, dict) or not str(upload.get("text") or "").strip():
+        return defn
+    if upload.get("generated") and (defn.get("meta") or {}).get("reviewModel"):
+        # A review app follows the user's rules, not a generated policy.
+        return defn
+    from app_builder.services.prompt_rag_upload import rag_documents_from_upload
+
+    out = dict(defn)
+    meta = dict(out.get("meta") or {})
+    meta["ragDocuments"] = rag_documents_from_upload(upload)
+    meta["ragSource"] = "generated" if upload.get("generated") else "upload"
+    out["meta"] = meta
+    return out
+
+
+def apply_others_user_rows(
+    defn: Dict[str, Any],
+    template: Dict[str, Any],
+    upload: Dict[str, Any],
+    requirement: str = "",
+) -> Dict[str, Any]:
+    """Use a file the user uploaded. A generated sample dataset does not replace the app template."""
+    if not isinstance(upload, dict) or upload.get("generated") or not upload.get("rows"):
+        return defn
+    columns = [str(c).strip() for c in (upload.get("columns") or []) if str(c).strip()]
+    rows = [row for row in (upload.get("rows") or []) if isinstance(row, dict)]
+    if len(columns) < 2 or len(rows) < 1:
+        return defn
+    updated = dict(template)
+    updated["columns"] = columns
+    updated["rows"] = [{col: row.get(col, "") for col in columns} for row in rows]
+    pages = []
+    for page in template.get("pages") or []:
+        if not isinstance(page, dict):
+            continue
+        page_copy = dict(page)
+        page_copy["columns"] = columns
+        pages.append(page_copy)
+    updated["pages"] = pages
+    return apply_dynamic_template(defn, updated, requirement)
+
+
 def _kpi_value(label: str, rows: List[Dict[str, Any]]) -> Any:
     low = label.lower()
     if "pending" in low or "submitted" in low:
@@ -403,11 +560,17 @@ def _kpi_value(label: str, rows: List[Dict[str, Any]]) -> Any:
         total = 0.0
         for row in rows:
             try:
-                hours = float(row.get("hours") or 0)
+                hours = float(row.get("hours") or row.get("hours_worked") or 0)
             except (TypeError, ValueError):
                 hours = 0
-            if "billable" in low and str(row.get("billable") or "").lower() not in {"yes", "true", "1"}:
+            billable = str(row.get("billable") or "").lower()
+            if "billable" in low and billable not in {"yes", "true", "1"} and not row.get("billable_hours"):
                 continue
+            if "billable" in low and row.get("billable_hours") not in (None, ""):
+                try:
+                    hours = float(row.get("billable_hours") or 0)
+                except (TypeError, ValueError):
+                    hours = 0
             total += hours
         return round(total, 1)
     if "cost" in low or "amount" in low or "expense" in low or "spend" in low:

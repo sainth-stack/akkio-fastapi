@@ -202,25 +202,15 @@ def generate_json_app_files(
     if others_app:
         template = merged_plan.get("dynamic_template") if isinstance(merged_plan.get("dynamic_template"), dict) else None
         if template and template.get("pages"):
-            from app_builder.services.dynamic_template_agent import apply_dynamic_template
+            from app_builder.services.dynamic_template_agent import (
+                apply_dynamic_template,
+                apply_others_user_rows,
+            )
 
             dumped = apply_dynamic_template(dumped, template, requirement or "")
-        # Others does not require an upload. A file the user attached, or one
-        # created in the background during the build, still becomes the app data.
-        if isinstance(upload, dict) and upload.get("rows"):
-            dumped = apply_uploaded_source(
-                dumped,
-                upload,
-                requirement=requirement or "",
-                prd=prd_text or "",
-            )
-            dumped = apply_source_data_pipeline(
-                dumped,
-                requirement=requirement or "",
-                prd=prd_text or "",
-                seed_if_empty=False,
-                recompute_from_source=True,
-            )
+            # A generated sample file must not turn this into a manufacturing data app.
+            if isinstance(upload, dict):
+                dumped = apply_others_user_rows(dumped, template, upload, requirement or "")
         definition = AppDefinition.model_validate(dumped)
         dumped = definition.model_dump(mode="json")
     elif isinstance(upload, dict) and upload.get("rows"):
@@ -251,12 +241,16 @@ def generate_json_app_files(
 
         dumped = apply_kpi_agents(dumped, requirement=requirement or "", prd=prd_text or "")
     # Source upload rebuilds the screens, so the policy page is attached after that.
-    # Others keeps the same rule: the policy is optional, and a background-created
-    # document is attached after the template so the assistant can answer from it.
+    # Others keeps the policy for the assistant and does not add a Policy records table.
     if isinstance(rag_upload, dict) and str(rag_upload.get("text") or "").strip():
-        from app_builder.services.prompt_rag_upload import apply_rag_upload_to_definition
+        if others_app:
+            from app_builder.services.dynamic_template_agent import attach_others_knowledge
 
-        dumped = apply_rag_upload_to_definition(dumped, rag_upload)
+            dumped = attach_others_knowledge(dumped, rag_upload)
+        else:
+            from app_builder.services.prompt_rag_upload import apply_rag_upload_to_definition
+
+            dumped = apply_rag_upload_to_definition(dumped, rag_upload)
     definition = AppDefinition.model_validate(
         definition_with_synced_mock(uniquify_block_data_keys(dumped))
     )
@@ -381,7 +375,13 @@ async def run_json_app_codegen(
     docs_task = None
     # Documents are optional. Missing ones are created in the background after the
     # user asks for the build, including for Others. Nothing is created before that.
-    if not is_sap:
+    review_app = False
+    if others:
+        from app_builder.services.dynamic_template_agent import is_review_request
+
+        # The end user brings the document, so an invented dataset or policy does not belong here.
+        review_app = is_review_request(requirement)
+    if not is_sap and not review_app:
         from app_builder.services.missing_build_docs import create_missing_build_docs
 
         docs_task = asyncio.create_task(create_missing_build_docs(
@@ -535,7 +535,17 @@ async def run_json_app_codegen(
         })
 
     upload = merged_plan.get("source_upload") if isinstance(merged_plan, dict) else None
-    if isinstance(upload, dict) and upload.get("rows"):
+    if others and isinstance(upload, dict) and upload.get("rows") and not upload.get("generated"):
+        try:
+            from app_builder.services.dynamic_template_agent import apply_others_user_rows
+
+            template = merged_plan.get("dynamic_template") if isinstance(merged_plan.get("dynamic_template"), dict) else {}
+            definition = AppDefinition.model_validate(
+                apply_others_user_rows(definition.model_dump(mode="json"), template, upload, requirement)
+            )
+        except Exception as exc:
+            logger.warning("[json_app] Others upload was not applied: %s", exc)
+    elif not others and isinstance(upload, dict) and upload.get("rows"):
         try:
             from app_builder.services.operational_metrics_compute import (
                 apply_source_data_pipeline,
@@ -570,9 +580,16 @@ async def run_json_app_codegen(
                 definition_with_synced_mock,
                 uniquify_block_data_keys,
             )
-            from app_builder.services.prompt_rag_upload import apply_rag_upload_to_definition
 
-            dumped = apply_rag_upload_to_definition(definition.model_dump(mode="json"), rag_upload)
+            dumped = definition.model_dump(mode="json")
+            if others:
+                from app_builder.services.dynamic_template_agent import attach_others_knowledge
+
+                dumped = attach_others_knowledge(dumped, rag_upload)
+            else:
+                from app_builder.services.prompt_rag_upload import apply_rag_upload_to_definition
+
+                dumped = apply_rag_upload_to_definition(dumped, rag_upload)
             definition = AppDefinition.model_validate(
                 definition_with_synced_mock(uniquify_block_data_keys(dumped))
             )

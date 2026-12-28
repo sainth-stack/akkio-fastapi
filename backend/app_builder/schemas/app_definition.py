@@ -26,6 +26,8 @@ class AppMeta(BaseModel):
     uploadedFile: str = ""
     dataGenerated: bool = False
     assistantInstructions: str = ""
+    recordModel: Optional[Dict[str, Any]] = None
+    reviewModel: Optional[Dict[str, Any]] = None
     agents: List[Dict[str, Any]] = Field(default_factory=list)
     # Changes made through chat, replayed whenever screens or data are rebuilt.
     chatEdits: List[Dict[str, Any]] = Field(default_factory=list)

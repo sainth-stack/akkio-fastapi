@@ -2157,6 +2157,8 @@ def is_ecommerce_storefront_prompt(requirement: str = "", prd: str = "") -> bool
 def agents_applicable(defn: Dict[str, Any]) -> bool:
     meta = defn.get("meta") if isinstance(defn.get("meta"), dict) else {}
     caps = meta.get("capabilities") or []
+    if str(meta.get("domain") or "").lower() in {"others", "other", "general"}:
+        return False
     if str(meta.get("domain") or "").lower() == "sap" or "sap_similar_tickets" in caps:
         return False
     if str(meta.get("domain") or "").lower() in ("ecommerce", "retail") and is_ecommerce_storefront_prompt(
