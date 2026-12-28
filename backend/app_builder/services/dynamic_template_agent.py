@@ -387,6 +387,14 @@ def apply_dynamic_template(defn: Dict[str, Any], template: Dict[str, Any], requi
         caps = [c for c in caps if c != "local_records"] + ([] if "document_review" in caps else ["document_review"])
     elif "local_records" not in caps:
         caps.append("local_records")
+    from app_builder.services.app_auth_model import build_auth_model
+
+    auth_model = None if is_review else build_auth_model(requirement, template)
+    if auth_model:
+        caps = [c for c in caps if c != "app_auth"] + ["app_auth"]
+        meta["authModel"] = auth_model
+    else:
+        meta.pop("authModel", None)
     meta["capabilities"] = caps
     meta.pop("agents", None)
     columns = [str(c) for c in (template.get("columns") or []) if str(c).strip()]

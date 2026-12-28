@@ -4,6 +4,7 @@ import {
   AppBar,
   Box,
   Breadcrumbs,
+  Button,
   Chip,
   CssBaseline,
   Divider,
@@ -49,6 +50,8 @@ export interface AppShellProps {
   shellVariant?: 'light' | 'brand';
   logo?: React.ReactNode;
   breadcrumbs?: BreadcrumbItem[];
+  userLabel?: string;
+  onLogout?: () => void;
 }
 
 function DynamicIcon({ name }: { name?: string }) {
@@ -65,6 +68,8 @@ export default function AppShell({
   shellVariant = 'light',
   logo,
   breadcrumbs,
+  userLabel,
+  onLogout,
 }: AppShellProps) {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('md'));
@@ -250,6 +255,16 @@ export default function AppShell({
             </Typography>
           )}
           <DataUploadButton />
+          {userLabel ? (
+            <Typography variant="body2" color="text.secondary" sx={{ ml: 1, maxWidth: 220 }} noWrap>
+              {userLabel}
+            </Typography>
+          ) : null}
+          {onLogout ? (
+            <Button color="inherit" size="small" onClick={onLogout} sx={{ ml: 0.5 }}>
+              Sign out
+            </Button>
+          ) : null}
         </Toolbar>
       </AppBar>
 

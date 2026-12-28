@@ -48,6 +48,9 @@ export interface AppDefinition {
       description?: string;
       columns: Array<{ field: string; header: string; type?: string }>;
     }>;
+    authModel?: Record<string, unknown>;
+    reviewModel?: Record<string, unknown>;
+    recordModel?: Record<string, unknown>;
     predictConfig?: {
       targetField?: string;
       fields?: Array<{ key: string; label?: string; unit?: string }>;

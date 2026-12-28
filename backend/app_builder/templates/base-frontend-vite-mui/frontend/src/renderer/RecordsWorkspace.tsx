@@ -5,6 +5,7 @@ import Modal from '../components/ui/Modal';
 import FormField from '../components/ui/FormField';
 import { recordModelOf } from './localRecords';
 import { useAppDefinition } from './useAppDefinition';
+import { authModelOf, canCreate, loadSession } from '../auth/appAuth';
 
 function fieldKind(column: string): 'date' | 'number' | 'select' | 'text' {
   const name = column.toLowerCase();
@@ -23,19 +24,33 @@ function optionsFor(column: string): string[] {
 export default function RecordsWorkspace({ pageId }: { pageId: string }) {
   const { definition, createRecord } = useAppDefinition();
   const model = recordModelOf(definition);
+  const auth = authModelOf(definition);
+  const session = loadSession();
   const [open, setOpen] = useState(false);
   const [values, setValues] = useState<Record<string, string>>({});
+  const ownerField = auth?.ownerField || '';
+  const lockOwner = Boolean(auth && session && ownerField && (
+    auth.roles.find((role) => role.id === session.role)?.ownRecordsOnly
+  ));
   const fields = useMemo(
-    () => (model?.columns || []).filter((column) => column !== model?.idField),
-    [model],
+    () => (model?.columns || []).filter((column) => {
+      if (column === model?.idField) return false;
+      // Employees cannot rename the owner field; it is filled from the signed-in user.
+      if (lockOwner && column === ownerField) return false;
+      return true;
+    }),
+    [lockOwner, model, ownerField],
   );
 
   if (!definition || !model || !model.createPageIds.includes(pageId)) return null;
+  if (auth && !canCreate(auth, session)) return null;
 
   const save = () => {
     const missing = fields.find((column) => column !== model.statusField && !String(values[column] || '').trim());
     if (missing) return;
-    createRecord(values);
+    const payload = { ...values };
+    if (lockOwner && session?.name) payload[ownerField] = session.name;
+    createRecord(payload);
     setValues({});
     setOpen(false);
   };

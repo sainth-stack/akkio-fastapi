@@ -22,11 +22,14 @@ import { useChartPalette } from '../theme/useChartPalette';
 import { recordModelOf } from './localRecords';
 import { useAppDefinition } from './useAppDefinition';
 import { Button, Stack } from '@mui/material';
+import { authModelOf, canApprove, filterRowsForSession, loadSession } from '../auth/appAuth';
 import SapCommunityFeed from '../components/sap/SapCommunityFeed';
 
 function ApprovalButtons({ recordId }: { recordId: string }) {
-  const { setRecordStatus } = useAppDefinition();
+  const { definition, setRecordStatus } = useAppDefinition();
+  const auth = authModelOf(definition);
   if (!recordId) return null;
+  if (auth && !canApprove(auth, loadSession())) return null;
   return (
     <Stack direction="row" spacing={1}>
       <Button size="small" variant="contained" onClick={() => setRecordStatus(recordId, 'Approved')}>
@@ -296,13 +299,18 @@ export default function BlockRenderer({
   }
 
   if (type === 'dataTable') {
-    const rawRows = (getDataSlice(definition, normalized.dataKey as string) as Record<string, unknown>[]) || [];
+    const auth = authModelOf(definition);
+    const session = loadSession();
+    let rawRows = (getDataSlice(definition, normalized.dataKey as string) as Record<string, unknown>[]) || [];
+    if (auth && Array.isArray(rawRows)) {
+      rawRows = filterRowsForSession(rawRows, auth, session);
+    }
     const columns = (normalized.columns as Array<{ field: string; header: string; align?: string; variant?: string }>) || [];
     const rows = filterRows(Array.isArray(rawRows) ? rawRows : [], filters);
     const rowKey = resolveRowKey(rows, columns, normalized.rowKey as string | undefined);
     const detailView = Boolean(normalized.detailView);
     const model = recordModelOf(definition);
-    const approvalActions = Boolean(model?.statusField) && pageId === 'approvals';
+    const approvalActions = Boolean(model?.statusField) && pageId === 'approvals' && (!auth || canApprove(auth, session));
     return (
       <Box sx={{ mb: 3 }}>
         {displayTitle ? (

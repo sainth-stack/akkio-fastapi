@@ -18,8 +18,9 @@ export const OTHERS_PROMPT_TEMPLATES = [
         id: 'timesheet_v1',
         title: 'Timesheet',
         subtitle: 'Hours, projects, approvals, and reports',
-        prompt: `Build a timesheet application.
-Employees record hours against a project and date. A manager approves or rejects submitted entries.
+        prompt: `Build a timesheet application with login and registration.
+Employee and admin levels: employees submit their own hours; admins approve or reject them and see all reports.
+Create synthetic users if needed (admin/admin123, asha/asha123).
 Pages: Dashboard, Timesheets, Approvals, Reports.
 Show total hours, billable hours, pending approvals, and rejected entries.`,
     },
@@ -27,8 +28,8 @@ Show total hours, billable hours, pending approvals, and rejected entries.`,
         id: 'expense_v1',
         title: 'Expenses',
         subtitle: 'Claims, approvals, and spend reports',
-        prompt: `Build an expense application.
-Employees submit claims with category, amount, date, and notes. A manager approves or rejects them.
+        prompt: `Build an expense application with login.
+Employee and admin levels: employees submit their own claims; admins approve or reject them and see all spend.
 Pages: Dashboard, Expenses, Approvals, Reports.
 Show total expenses, pending amount, approved amount, and rejected claims.`,
     },
@@ -36,8 +37,8 @@ Show total expenses, pending amount, approved amount, and rejected claims.`,
         id: 'travel_v1',
         title: 'Travel management',
         subtitle: 'Trip requests, approvals, and travel cost',
-        prompt: `Build a travel management application.
-Employees request trips with destination, dates, purpose, and estimated cost. A manager approves or rejects them.
+        prompt: `Build a travel management application with login.
+Employee and admin levels: employees request their own trips; admins approve or reject them and see travel cost reports.
 Pages: Dashboard, Trips, Approvals, Reports.
 Show open trips, pending approvals, estimated travel cost, and approved trips.`,
     },

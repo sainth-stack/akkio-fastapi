@@ -7,6 +7,8 @@ import { DataUploadHint } from '../components/data/DataUploadButton';
 import RecordsWorkspace from './RecordsWorkspace';
 import ReviewWorkspace from './ReviewWorkspace';
 import { reviewModelOf } from './reviewStore';
+import { applyRowsToDefinition, recordModelOf } from './localRecords';
+import { authModelOf, filterRowsForSession, loadSession, roleOf } from '../auth/appAuth';
 
 type Block = Record<string, unknown>;
 
@@ -42,7 +44,18 @@ function segmentBlocks(blocks: Block[]): Segment[] {
 }
 
 export default function PageRenderer({ pageId }: { pageId: string }) {
-  const { definition } = useAppDefinition();
+  const { definition: rawDefinition } = useAppDefinition();
+  const definition = (() => {
+    if (!rawDefinition) return null;
+    const auth = authModelOf(rawDefinition);
+    const model = recordModelOf(rawDefinition);
+    const session = loadSession();
+    if (!auth || !model || !session) return rawDefinition;
+    const role = roleOf(auth, session.role);
+    if (!role?.ownRecordsOnly) return rawDefinition;
+    const all = ((rawDefinition.data || rawDefinition.mock || {})[model.dataKey] as Array<Record<string, unknown>>) || [];
+    return applyRowsToDefinition(rawDefinition, filterRowsForSession(all, auth, session));
+  })();
   if (!definition) return null;
   const page = definition.pages.find((p) => p.id === pageId);
 

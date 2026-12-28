@@ -49,6 +49,8 @@ class TestDynamicTemplateAgent(unittest.TestCase):
         self.assertIn("local_records", app["meta"]["capabilities"])
         self.assertEqual(app["meta"]["recordModel"]["createPageIds"], ["timesheets"])
         self.assertEqual(app["meta"]["recordModel"]["idField"], "entry_id")
+        self.assertTrue(app["meta"]["authModel"]["enabled"])
+        self.assertIn("app_auth", app["meta"]["capabilities"])
 
     def test_others_prd_does_not_use_inventory_defaults(self):
         system, user = build_prd_prompts(
